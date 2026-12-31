@@ -1,36 +1,80 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Northstar
 
-## Getting Started
+**Plan Your Days. Build Your Future.**
 
-First, run the development server:
+Northstar is a responsive personal productivity app for daily checklists, date-range plans with milestones, and a visual board for long-term goals. It runs locally without an account and can use Supabase Auth, PostgreSQL, and private Storage for cross-device sync.
+
+## Requirements
+
+- Node.js 20.9 or newer
+- npm
+- A Supabase project (optional for local-only use)
+
+## Install and run locally
 
 ```bash
+npm install
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [http://localhost:3000](http://localhost:3000). Northstar starts with example content so you can explore the dashboard. Your changes are stored in this browser automatically. To clear the local demo and begin again, remove the `northstar.workspace.v1` entry from browser local storage.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Useful checks:
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+npm run lint
+npx tsc --noEmit
+npm run build
+```
 
-## Learn More
+## Configure Supabase
 
-To learn more about Next.js, take a look at the following resources:
+1. Create a Supabase project and copy its project URL and publishable (or legacy anon) key.
+2. Copy `.env.example` to `.env.local` and set:
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+   ```dotenv
+   NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
+   NEXT_PUBLIC_SUPABASE_ANON_KEY=your-publishable-or-anon-key
+   ```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+3. Apply the migration in `supabase/migrations/20261231000000_northstar_schema.sql` from the Supabase SQL Editor, or from the Supabase CLI:
 
-## Deploy on Vercel
+   ```bash
+   supabase login
+   supabase link --project-ref your-project-ref
+   supabase db push
+   ```
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+4. In **Authentication → URL Configuration**, allow your local URL (`http://localhost:3000`) and your deployed Vercel URL as redirect URLs. Configure the email provider for magic-link sign-in.
+5. Restart the Next.js dev server after changing environment variables. Open **Settings → Account & sync**, request a sign-in link, then open it in the app.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+The migration creates user-owned profile, planning period, milestone, task, vision, and document tables with row-level security. It creates private `vision-images` and `personal-documents` Storage buckets. Signed-in uploads are restricted to each user’s folder; vision images are limited to 5 MB and documents to 20 MB. Do not use a Supabase `service_role` key in this frontend app.
+
+If either public Supabase variable is missing, Northstar clearly shows **Local mode** and keeps workspace records in browser local storage. Uploaded local files are stored in IndexedDB and remain on that browser/device. Once signed in, document bytes are stored in the user's private Supabase Storage folder and their metadata syncs through owner-protected tables. Local-only documents do not automatically move to the cloud when signing in; upload them again while signed in to make them available on other devices. Local demo data is used as a starter workspace if no saved data or cloud data exists. Use **Settings → Export backup** to keep a portable JSON copy of workspace records; upload file contents separately if you need a copy of documents.
+
+## Deploy to Vercel
+
+1. Push the project to a Git provider or import the folder into Vercel.
+2. Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` in the Vercel project’s Environment Variables for the environments you use.
+3. Add the deployed domain to Supabase Auth’s allowed redirect URLs.
+4. Deploy. Vercel detects Next.js and runs the production build.
+
+Without those variables the deployed app still works in local-only mode, but browser-local data does not sync to another device.
+
+## Install on mobile
+
+The app includes a web app manifest, 192/512px install icons, Apple touch icon, service worker, and an in-app installation guide in **Settings → Install Northstar**.
+
+- **Android (Chrome):** open the deployed HTTPS site and tap **Install app** in Settings when offered, or use the browser menu and choose **Install app** / **Add to Home screen**.
+- **iPhone/iPad (Safari):** open the deployed HTTPS site, tap **Share**, then **Add to Home Screen**.
+
+Sign in to the same Supabase account on each device to sync account data. In local-only mode, data remains on the device where it was created. Browser notifications can be enabled in Settings where supported.
+
+## Features
+
+- Dashboard with daily progress, checklist preview, upcoming tasks, active plans, and rotating daily quote.
+- Daily task creation, editing, completion, search, priority filtering, reorder controls, and date navigation.
+- Custom date-range plans with progress, milestones, deadlines, archive controls, and status filters.
+- Vision cards with categories, target dates, affirmations, status, pinning, public image URLs, and image uploads.
+- A private document library for PDF, Office, text, CSV, and Markdown files, with search, download, and delete controls.
+- Calendar overview, light/dark theme, JSON backup import/export, and mobile bottom navigation.
