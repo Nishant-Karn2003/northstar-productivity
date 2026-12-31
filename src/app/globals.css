@@ -481,6 +481,10 @@ html[data-theme="dark"] .milestone-row > span { color: var(--ink); }
 .auth-method { min-height: 31px; padding: 6px 11px; color: var(--muted); background: var(--surface-soft); border: 1px solid var(--line); border-radius: 7px; font-size: 9px; font-weight: 600; }
 .auth-method-active { color: #7669c6; background: var(--lavender-soft); border-color: #b7afe4; }
 .auth-intents { display: flex; gap: 6px; margin-bottom: 8px; }
+.auth-form-note { width: 100%; margin: 0; color: var(--muted); font-size: 9px; line-height: 1.5; }
+.auth-form-note strong { color: var(--ink); font-weight: 600; }
+.auth-action-group { width: 100%; display: flex; flex-wrap: wrap; gap: 8px; }
+.signin-form input.auth-otp-input { max-width: 145px; text-align: center; letter-spacing: .2em; font-variant-numeric: tabular-nums; }
 .auth-remember { display: flex; align-items: flex-start; gap: 8px; margin-top: 11px; color: var(--ink); cursor: pointer; }
 .auth-remember input { width: 14px; height: 14px; margin: 2px 0 0; accent-color: #8173d3; }
 .auth-remember span { display: flex; flex-direction: column; gap: 2px; }
@@ -496,7 +500,8 @@ html[data-theme="dark"] .milestone-row > span { color: var(--ink); }
 .auth-prompt-card .signin-form { display: flex; flex-direction: column; gap: 9px; }
 .auth-prompt-card .signin-form input { max-width: none; min-height: 41px; font-size: 12px; }
 .auth-prompt-card .signin-form .button { min-height: 41px; }
-.auth-prompt-card .form-hint { font-size: 10px; }
+.auth-prompt-card .signin-form input.auth-otp-input { max-width: none; }
+.auth-prompt-card .auth-form-note, .auth-prompt-card .form-hint { font-size: 10px; }
 .auth-prompt-card .auth-remember { margin-top: 16px; }
 .auth-continue-button { display: block; width: 100%; padding: 12px 0 2px; margin-top: 15px; color: var(--muted); background: transparent; border: 0; font-size: 10px; text-align: center; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .local-note { display: flex; align-items: center; gap: 9px; padding: 10px; margin: 0; color: #9b835f; background: #fcf8f0; border-radius: 8px; font-size: 9px; line-height: 1.5; }

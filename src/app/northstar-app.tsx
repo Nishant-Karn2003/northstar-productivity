@@ -120,6 +120,8 @@ export default function Home() {
   const [authMessage, setAuthMessage] = useState("");
   const [authMessageIsError, setAuthMessageIsError] = useState(false);
   const [authIntent, setAuthIntent] = useState<"signup" | "signin">("signup");
+  const [emailForOtp, setEmailForOtp] = useState("");
+  const [emailOtpRequested, setEmailOtpRequested] = useState(false);
   const [keepSignedIn, setKeepSignedIn] = useState(() =>
     typeof window === "undefined" || window.localStorage.getItem(authPersistenceKey) !== "false");
   const [authBusy, setAuthBusy] = useState(false);
@@ -783,34 +785,65 @@ export default function Home() {
     addTask(quickTask, todayISO());
   };
 
-  const signIn = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  const requestEmailOtp = async (email: string, shouldCreateUser = authIntent === "signup") => {
     if (!supabase) return;
-    const email = String(new FormData(event.currentTarget).get("email") ?? "").trim();
     if (!email) return;
     setAuthBusy(true);
     setAuthMessage("");
     setAuthMessageIsError(false);
     try {
       window.localStorage.setItem(authPersistenceKey, String(keepSignedIn));
-      const emailRedirectUrl = new URL(window.location.href);
-      emailRedirectUrl.search = "";
-      emailRedirectUrl.hash = "";
       const { error } = await supabase.auth.signInWithOtp({
         email,
-        options: {
-          shouldCreateUser: authIntent === "signup",
-          emailRedirectTo: emailRedirectUrl.toString(),
-        },
+        options: { shouldCreateUser },
       });
       if (error) {
         setAuthMessage(error.message);
         setAuthMessageIsError(true);
       } else {
-        setAuthMessage(`Magic link sent. Check your inbox to ${authIntent === "signup" ? "finish creating your account" : "sign in"}.`);
+        setEmailForOtp(email);
+        setEmailOtpRequested(true);
+        setAuthMessage(`A one-time code was sent to ${email}.`);
       }
     } catch (error) {
-      setAuthMessage(error instanceof Error ? error.message : "Could not send the sign-in link.");
+      setAuthMessage(error instanceof Error ? error.message : "Could not send the email code.");
+      setAuthMessageIsError(true);
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+  const sendEmailOtp = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const email = String(new FormData(event.currentTarget).get("email") ?? "").trim();
+    if (!email) return;
+    void requestEmailOtp(email);
+  };
+  const verifyEmailOtp = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!supabase || !emailForOtp) return;
+    const token = String(new FormData(event.currentTarget).get("token") ?? "").trim();
+    if (!/^\d{6}$/.test(token)) {
+      setAuthMessage("Enter the 6-digit code from your email.");
+      setAuthMessageIsError(true);
+      return;
+    }
+    setAuthBusy(true);
+    setAuthMessage("");
+    setAuthMessageIsError(false);
+    try {
+      const { data, error } = await supabase.auth.verifyOtp({ email: emailForOtp, token, type: "email" });
+      if (error) {
+        setAuthMessage(error.message);
+        setAuthMessageIsError(true);
+      } else {
+        setAccountIdentifier(data.user?.email ?? emailForOtp);
+        setEmailOtpRequested(false);
+        setEmailForOtp("");
+        setAuthMessage("Email verified. Your workspace is syncing.");
+        window.localStorage.removeItem("northstar.auth-prompt-dismissed.v1");
+      }
+    } catch (error) {
+      setAuthMessage(error instanceof Error ? error.message : "Could not verify the email code.");
       setAuthMessageIsError(true);
     } finally {
       setAuthBusy(false);
@@ -818,6 +851,8 @@ export default function Home() {
   };
   const changeAuthIntent = (intent: "signup" | "signin") => {
     setAuthIntent(intent);
+    setEmailOtpRequested(false);
+    setEmailForOtp("");
     setAuthMessage("");
     setAuthMessageIsError(false);
   };
@@ -838,6 +873,8 @@ export default function Home() {
     }
     setAccountIdentifier("");
     setSyncMessage("");
+    setEmailOtpRequested(false);
+    setEmailForOtp("");
     setAuthMessage("");
     window.localStorage.removeItem("northstar.auth-prompt-dismissed.v1");
     setAuthPromptDismissed(false);
@@ -952,11 +989,22 @@ export default function Home() {
       <button type="button" className={cn("auth-method", authIntent === "signup" && "auth-method-active")} aria-pressed={authIntent === "signup"} disabled={authBusy} onClick={() => changeAuthIntent("signup")}>Create account</button>
       <button type="button" className={cn("auth-method", authIntent === "signin" && "auth-method-active")} aria-pressed={authIntent === "signin"} disabled={authBusy} onClick={() => changeAuthIntent("signin")}>Sign in</button>
     </div>
-    <form className="signin-form" onSubmit={signIn}>
-      <input name="email" type="email" autoComplete="email" placeholder="you@example.com" required aria-label="Email address" />
-      <button className="button button-primary" type="submit" disabled={authBusy}>{authBusy ? "Sending…" : <>Send {authIntent === "signup" ? "account" : "sign-in"} link <ArrowRight size={15} /></>}</button>
-      {authMessage && <p className={cn("form-hint", authMessageIsError && "form-hint-error")} role={authMessageIsError ? "alert" : "status"}>{authMessage}</p>}
-    </form>
+    {emailOtpRequested
+      ? <form className="signin-form" onSubmit={verifyEmailOtp}>
+        <p className="auth-form-note">Enter the 6-digit code sent to <strong>{emailForOtp}</strong>.</p>
+        <input className="auth-otp-input" name="token" type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} placeholder="123456" required aria-label="6-digit email verification code" />
+        <button className="button button-primary" type="submit" disabled={authBusy}>{authBusy ? "Verifying…" : "Verify code"}</button>
+        <div className="auth-action-group">
+          <button className="button button-outline" type="button" disabled={authBusy} onClick={() => void requestEmailOtp(emailForOtp)}>{authBusy ? "Sending…" : "Resend code"}</button>
+          <button className="button button-outline" type="button" disabled={authBusy} onClick={() => { setEmailOtpRequested(false); setEmailForOtp(""); setAuthMessage(""); setAuthMessageIsError(false); }}>Change email</button>
+        </div>
+        {authMessage && <p className={cn("form-hint", authMessageIsError && "form-hint-error")} role={authMessageIsError ? "alert" : "status"}>{authMessage}</p>}
+      </form>
+      : <form className="signin-form" onSubmit={sendEmailOtp}>
+        <input name="email" type="email" autoComplete="email" placeholder="you@example.com" required aria-label="Email address" />
+        <button className="button button-primary" type="submit" disabled={authBusy}>{authBusy ? "Sending…" : <>Send {authIntent === "signup" ? "verification" : "sign-in"} code <ArrowRight size={15} /></>}</button>
+        {authMessage && <p className={cn("form-hint", authMessageIsError && "form-hint-error")} role={authMessageIsError ? "alert" : "status"}>{authMessage}</p>}
+      </form>}
     <label className="auth-remember">
       <input type="checkbox" checked={keepSignedIn} onChange={(event) => changeKeepSignedIn(event.target.checked)} />
       <span><strong>Keep me signed in</strong><small>Stay signed in on this device until you log out.</small></span>
