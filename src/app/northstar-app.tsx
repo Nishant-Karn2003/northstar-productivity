@@ -124,7 +124,7 @@ export default function Home() {
     }, 0);
 
     if ("serviceWorker" in navigator) {
-      navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+      navigator.serviceWorker.register(`${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/sw.js`).catch(() => undefined);
     }
     const installHandler = (event: Event) => {
       event.preventDefault();
@@ -725,7 +725,7 @@ export default function Home() {
       body: dueSoon.length
         ? `${dueSoon.length} task${dueSoon.length === 1 ? "" : "s"} due today or tomorrow. First up: ${dueSoon[0].title}`
         : "You’re all caught up for today. Keep moving toward what matters.",
-      icon: "/northstar.svg",
+      icon: `${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/northstar.svg`,
     });
       announce("Browser notifications enabled.");
     } else {

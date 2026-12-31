@@ -1,5 +1,7 @@
 const CACHE_NAME = "northstar-shell-v2";
-const APP_SHELL = ["/", "/manifest.webmanifest", "/northstar.svg", "/icon-192.png", "/icon-512.png"];
+const APP_ROOT = new URL("./", self.registration.scope).href;
+const APP_SHELL = ["", "manifest.webmanifest", "northstar.svg", "icon-192.png", "icon-512.png"]
+  .map((path) => new URL(path, APP_ROOT).href);
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)));
@@ -21,10 +23,10 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       fetch(event.request)
         .then((response) => {
-          if (response.ok) caches.open(CACHE_NAME).then((cache) => cache.put("/", response.clone()));
+          if (response.ok) caches.open(CACHE_NAME).then((cache) => cache.put(APP_ROOT, response.clone()));
           return response;
         })
-        .catch(() => caches.match("/")),
+        .catch(() => caches.match(APP_ROOT)),
     );
     return;
   }

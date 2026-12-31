@@ -45,21 +45,23 @@ npm run build
    supabase db push
    ```
 
-4. In **Authentication → URL Configuration**, allow your local URL (`http://localhost:3000`) and your deployed Vercel URL as redirect URLs. Configure the email provider for magic-link sign-in.
+4. In **Authentication → URL Configuration**, allow your local URL (`http://localhost:3000`) and your deployed site URL as redirect URLs. Configure the email provider for magic-link sign-in.
 5. Restart the Next.js dev server after changing environment variables. Open **Settings → Account & sync**, request a sign-in link, then open it in the app.
 
 The migration creates user-owned profile, planning period, milestone, task, vision, and document tables with row-level security. It creates private `vision-images` and `personal-documents` Storage buckets. Signed-in uploads are restricted to each user’s folder; vision images are limited to 5 MB and documents to 20 MB. Do not use a Supabase `service_role` key in this frontend app.
 
 If either public Supabase variable is missing, Northstar clearly shows **Local mode** and keeps workspace records in browser local storage. Uploaded local files are stored in IndexedDB and remain on that browser/device. Once signed in, document bytes are stored in the user's private Supabase Storage folder and their metadata syncs through owner-protected tables. Local-only documents do not automatically move to the cloud when signing in; upload them again while signed in to make them available on other devices. Local demo data is used as a starter workspace if no saved data or cloud data exists. Use **Settings → Export backup** to keep a portable JSON copy of workspace records; upload file contents separately if you need a copy of documents.
 
-## Deploy to Vercel
+## Deploy to GitHub Pages
 
-1. Push the project to a Git provider or import the folder into Vercel.
-2. Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` in the Vercel project’s Environment Variables for the environments you use.
-3. Add the deployed domain to Supabase Auth’s allowed redirect URLs.
-4. Deploy. Vercel detects Next.js and runs the production build.
+The repository includes a GitHub Actions workflow that builds and deploys the static Next.js export whenever `main` is updated.
 
-Without those variables the deployed app still works in local-only mode, but browser-local data does not sync to another device.
+1. In the repository, open **Settings → Pages** and set **Build and deployment → Source** to **GitHub Actions**.
+2. Push to `main` or run **Actions → Deploy Northstar to GitHub Pages → Run workflow**.
+3. After the workflow succeeds, open `https://nishant-karn2003.github.io/northstar-productivity/`.
+4. To enable Supabase sync, add `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` as repository Actions variables under **Settings → Secrets and variables → Actions → Variables**. Then rerun the workflow and add the GitHub Pages URL to Supabase Auth’s allowed redirect URLs.
+
+Without those Supabase variables, the public site works in local-only mode and browser data does not sync between devices.
 
 ## Install on mobile
 
