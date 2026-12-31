@@ -14,7 +14,7 @@ import {
   isWorkspaceData, uid, type DocumentRecord, type Plan, type PlanGoal, type Priority, type Task, type VisionCard,
   type VisionStatus, type WorkspaceData,
 } from "@/lib/data";
-import { getSupabase, isSupabaseConfigured } from "@/lib/supabase";
+import { authPersistenceKey, getSupabase, isSupabaseConfigured } from "@/lib/supabase";
 import { deleteLocalDocument, getLocalDocument, saveLocalDocument } from "@/lib/document-store";
 
 type Section = "Overview" | "My planner" | "Daily to-do" | "Vision board" | "Documents" | "Calendar" | "Settings";
@@ -119,10 +119,16 @@ export default function Home() {
   const [isIOS, setIsIOS] = useState(false);
   const [authMessage, setAuthMessage] = useState("");
   const [authMessageIsError, setAuthMessageIsError] = useState(false);
-  const [authMode, setAuthMode] = useState<"email" | "phone">("email");
+  const [authMode, setAuthMode] = useState<"email" | "phone">("phone");
+  const [authIntent, setAuthIntent] = useState<"signup" | "signin">("signup");
+  const [keepSignedIn, setKeepSignedIn] = useState(() =>
+    typeof window === "undefined" || window.localStorage.getItem(authPersistenceKey) !== "false");
   const [phoneForOtp, setPhoneForOtp] = useState("");
   const [phoneOtpRequested, setPhoneOtpRequested] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
+  const [authInitialized, setAuthInitialized] = useState(!isSupabaseConfigured());
+  const [authPromptDismissed, setAuthPromptDismissed] = useState(() =>
+    typeof window !== "undefined" && window.localStorage.getItem("northstar.auth-prompt-dismissed.v1") === "true");
   const [syncMessage, setSyncMessage] = useState("");
   const [cloudInitialized, setCloudInitialized] = useState(false);
   const [visionImages, setVisionImages] = useState<Record<string, string>>({});
@@ -259,7 +265,8 @@ export default function Home() {
   useEffect(() => {
     if (!supabase) return;
     let active = true;
-    supabase.auth.getSession().then(async ({ data }) => {
+    supabase.auth.getSession().then(async ({ data, error }) => {
+      if (error) throw error;
       if (!active || !data.session) return;
       setAccountIdentifier(data.session.user.email ?? data.session.user.phone ?? "");
       setSyncMessage("Loading your workspace…");
@@ -329,6 +336,12 @@ export default function Home() {
         setCloudInitialized(false);
         announce("Could not load your account data. Your local workspace is unchanged.");
       }
+    }).catch((error: unknown) => {
+      console.error("Could not check the Northstar account session", error);
+      setSyncMessage("Account status unavailable");
+      announce("Could not check your account session. Refresh and try again.");
+    }).finally(() => {
+      if (active) setAuthInitialized(true);
     });
     const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
       if (active && session) {
@@ -338,6 +351,7 @@ export default function Home() {
           setCloudInitialized(false);
         }
         setAccountIdentifier(session.user.email ?? session.user.phone ?? "");
+        window.localStorage.removeItem("northstar.auth-prompt-dismissed.v1");
       } else if (active) {
         setAccountIdentifier("");
         setSyncMessage("");
@@ -781,12 +795,19 @@ export default function Home() {
     setAuthMessage("");
     setAuthMessageIsError(false);
     try {
-      const { error } = await supabase.auth.signInWithOtp({ email, options: { emailRedirectTo: window.location.origin } });
+      window.localStorage.setItem(authPersistenceKey, String(keepSignedIn));
+      const { error } = await supabase.auth.signInWithOtp({
+        email,
+        options: {
+          shouldCreateUser: authIntent === "signup",
+          emailRedirectTo: window.location.origin,
+        },
+      });
       if (error) {
         setAuthMessage(error.message);
         setAuthMessageIsError(true);
       } else {
-        setAuthMessage("Magic link sent. Check your inbox to sign in.");
+        setAuthMessage(`Magic link sent. Check your inbox to ${authIntent === "signup" ? "finish creating your account" : "sign in"}.`);
       }
     } catch (error) {
       setAuthMessage(error instanceof Error ? error.message : "Could not send the sign-in link.");
@@ -795,13 +816,14 @@ export default function Home() {
       setAuthBusy(false);
     }
   };
-  const requestPhoneOtp = async (phone: string) => {
+  const requestPhoneOtp = async (phone: string, shouldCreateUser = authIntent === "signup") => {
     if (!supabase) return;
     setAuthBusy(true);
     setAuthMessage("");
     setAuthMessageIsError(false);
     try {
-      const { error } = await supabase.auth.signInWithOtp({ phone, options: { shouldCreateUser: true } });
+      window.localStorage.setItem(authPersistenceKey, String(keepSignedIn));
+      const { error } = await supabase.auth.signInWithOtp({ phone, options: { shouldCreateUser } });
       if (error) {
         setAuthMessage(error.message);
         setAuthMessageIsError(true);
@@ -850,6 +872,7 @@ export default function Home() {
         setPhoneOtpRequested(false);
         setPhoneForOtp("");
         setAuthMessage("Phone verified. Your workspace is syncing.");
+        window.localStorage.removeItem("northstar.auth-prompt-dismissed.v1");
       }
     } catch (error) {
       setAuthMessage(error instanceof Error ? error.message : "Could not verify the code.");
@@ -865,6 +888,21 @@ export default function Home() {
     setAuthMessage("");
     setAuthMessageIsError(false);
   };
+  const changeAuthIntent = (intent: "signup" | "signin") => {
+    setAuthIntent(intent);
+    setPhoneOtpRequested(false);
+    setPhoneForOtp("");
+    setAuthMessage("");
+    setAuthMessageIsError(false);
+  };
+  const changeKeepSignedIn = (keep: boolean) => {
+    setKeepSignedIn(keep);
+    window.localStorage.setItem(authPersistenceKey, String(keep));
+  };
+  const continueWithoutAccount = () => {
+    window.localStorage.setItem("northstar.auth-prompt-dismissed.v1", "true");
+    setAuthPromptDismissed(true);
+  };
   const signOut = async () => {
     if (!supabase) return;
     const { error } = await supabase.auth.signOut();
@@ -877,6 +915,9 @@ export default function Home() {
     setPhoneOtpRequested(false);
     setPhoneForOtp("");
     setAuthMessage("");
+    window.localStorage.removeItem("northstar.auth-prompt-dismissed.v1");
+    setAuthPromptDismissed(false);
+    setAuthIntent("signin");
     announce("Signed out. This device's saved workspace remains available.");
   };
 
@@ -982,6 +1023,45 @@ export default function Home() {
     setMobileMenu(false);
   };
 
+  const accountAccessForm = <>
+    <div className="auth-intents" role="group" aria-label="Choose an account action">
+      <button type="button" className={cn("auth-method", authIntent === "signup" && "auth-method-active")} aria-pressed={authIntent === "signup"} disabled={authBusy} onClick={() => changeAuthIntent("signup")}>Create account</button>
+      <button type="button" className={cn("auth-method", authIntent === "signin" && "auth-method-active")} aria-pressed={authIntent === "signin"} disabled={authBusy} onClick={() => changeAuthIntent("signin")}>Sign in</button>
+    </div>
+    <div className="auth-methods" role="group" aria-label="Choose a verification method">
+      <button type="button" className={cn("auth-method", authMode === "phone" && "auth-method-active")} aria-pressed={authMode === "phone"} disabled={authBusy} onClick={() => changeAuthMethod("phone")}>Phone OTP</button>
+      <button type="button" className={cn("auth-method", authMode === "email" && "auth-method-active")} aria-pressed={authMode === "email"} disabled={authBusy} onClick={() => changeAuthMethod("email")}>Email link</button>
+    </div>
+    {authMode === "email"
+      ? <form className="signin-form" onSubmit={signIn}>
+        <input name="email" type="email" autoComplete="email" placeholder="you@example.com" required aria-label="Email address" />
+        <button className="button button-primary" type="submit" disabled={authBusy}>{authBusy ? "Sending…" : <>Send {authIntent === "signup" ? "account" : "sign-in"} link <ArrowRight size={15} /></>}</button>
+        {authMessage && <p className={cn("form-hint", authMessageIsError && "form-hint-error")} role={authMessageIsError ? "alert" : "status"}>{authMessage}</p>}
+      </form>
+      : phoneOtpRequested
+        ? <form className="signin-form" onSubmit={verifyPhoneOtp}>
+          <p className="auth-form-note">Enter the 6-digit code sent to {phoneForOtp}.</p>
+          <input className="auth-otp-input" name="token" type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} placeholder="123456" required aria-label="6-digit verification code" />
+          <button className="button button-primary" type="submit" disabled={authBusy}>{authBusy ? "Verifying…" : "Verify code"}</button>
+          <div className="auth-action-group">
+            <button className="button button-outline" type="button" disabled={authBusy} onClick={() => void requestPhoneOtp(phoneForOtp)}>Resend code</button>
+            <button className="button button-outline" type="button" disabled={authBusy} onClick={() => { setPhoneOtpRequested(false); setPhoneForOtp(""); setAuthMessage(""); setAuthMessageIsError(false); }}>Change number</button>
+          </div>
+          {authMessage && <p className={cn("form-hint", authMessageIsError && "form-hint-error")} role={authMessageIsError ? "alert" : "status"}>{authMessage}</p>}
+        </form>
+        : <form className="signin-form" onSubmit={sendPhoneOtp}>
+          <input name="phone" type="tel" autoComplete="tel" placeholder="+14155552671" required aria-label="Phone number with country code" />
+          <button className="button button-primary" type="submit" disabled={authBusy}>{authBusy ? "Sending code…" : <>Send OTP <ArrowRight size={15} /></>}</button>
+          <p className="auth-form-note">Use your number with + and its country calling code. The same number syncs your account across devices.</p>
+          {authMessage && <p className={cn("form-hint", authMessageIsError && "form-hint-error")} role={authMessageIsError ? "alert" : "status"}>{authMessage}</p>}
+        </form>}
+    <label className="auth-remember">
+      <input type="checkbox" checked={keepSignedIn} onChange={(event) => changeKeepSignedIn(event.target.checked)} />
+      <span><strong>Keep me signed in</strong><small>Stay signed in on this device until you log out.</small></span>
+    </label>
+  </>;
+
+  const authPromptOpen = ready && authInitialized && dbEnabled && !accountIdentifier && !authPromptDismissed;
   if (!ready) return <div className="loading-screen"><Sparkles size={20} /> <span>Getting your day in focus…</span></div>;
 
   return (
@@ -1199,40 +1279,11 @@ export default function Home() {
               <section className="panel settings-card">
                 <div className="settings-heading">
                   <div className="settings-icon settings-blue"><LogIn size={18} /></div>
-                  <div><h3>Account & sync</h3><p>{dbEnabled ? "Sign in with email or phone to access your workspace across devices." : "Connect Supabase to enable secure cloud backup and sync."}</p></div>
+                  <div><h3>Account & sync</h3><p>{dbEnabled ? "Create an account or sign in to sync your workspace across devices." : "Connect Supabase to enable secure cloud backup and sync."}</p></div>
                 </div>
                 {accountIdentifier
                   ? <div className="account-connected"><div className="account-status"><span className="status-dot" />Connected as <strong>{accountIdentifier}</strong></div><button className="button button-outline" onClick={() => void signOut()}><LogOut size={15} /> Sign out</button></div>
-                  : dbEnabled
-                    ? <>
-                      <div className="auth-methods" role="group" aria-label="Choose a sign-in method">
-                        <button type="button" className={cn("auth-method", authMode === "email" && "auth-method-active")} aria-pressed={authMode === "email"} disabled={authBusy} onClick={() => changeAuthMethod("email")}>Email link</button>
-                        <button type="button" className={cn("auth-method", authMode === "phone" && "auth-method-active")} aria-pressed={authMode === "phone"} disabled={authBusy} onClick={() => changeAuthMethod("phone")}>Phone OTP</button>
-                      </div>
-                      {authMode === "email"
-                        ? <form className="signin-form" onSubmit={signIn}>
-                          <input name="email" type="email" autoComplete="email" placeholder="you@example.com" required aria-label="Email address" />
-                          <button className="button button-primary" type="submit" disabled={authBusy}>{authBusy ? "Sending…" : <>Send sign-in link <ArrowRight size={15} /></>}</button>
-                          {authMessage && <p className={cn("form-hint", authMessageIsError && "form-hint-error")} role={authMessageIsError ? "alert" : "status"}>{authMessage}</p>}
-                        </form>
-                        : phoneOtpRequested
-                          ? <form className="signin-form" onSubmit={verifyPhoneOtp}>
-                            <p className="auth-form-note">Enter the 6-digit code sent to {phoneForOtp}.</p>
-                            <input className="auth-otp-input" name="token" type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} placeholder="123456" required aria-label="6-digit verification code" />
-                            <button className="button button-primary" type="submit" disabled={authBusy}>{authBusy ? "Verifying…" : "Verify code"}</button>
-                            <div className="auth-action-group">
-                              <button className="button button-outline" type="button" disabled={authBusy} onClick={() => void requestPhoneOtp(phoneForOtp)}>Resend code</button>
-                              <button className="button button-outline" type="button" disabled={authBusy} onClick={() => { setPhoneOtpRequested(false); setPhoneForOtp(""); setAuthMessage(""); setAuthMessageIsError(false); }}>Change number</button>
-                            </div>
-                            {authMessage && <p className={cn("form-hint", authMessageIsError && "form-hint-error")} role={authMessageIsError ? "alert" : "status"}>{authMessage}</p>}
-                          </form>
-                          : <form className="signin-form" onSubmit={sendPhoneOtp}>
-                            <input name="phone" type="tel" autoComplete="tel" placeholder="+14155552671" required aria-label="Phone number with country code" />
-                            <button className="button button-primary" type="submit" disabled={authBusy}>{authBusy ? "Sending code…" : <>Send OTP <ArrowRight size={15} /></>}</button>
-                            <p className="auth-form-note">Include + and your country calling code. Use the same number on each device to sync this account.</p>
-                            {authMessage && <p className={cn("form-hint", authMessageIsError && "form-hint-error")} role={authMessageIsError ? "alert" : "status"}>{authMessage}</p>}
-                          </form>}
-                    </>
+                  : dbEnabled ? accountAccessForm
                     : <p className="local-note"><span className="status-dot" />Local-only mode is active. Your data stays in this browser until Supabase is configured.</p>}
               </section>
             </div><aside className="settings-aside"><div className="settings-aside-card"><div className="brand-mark"><Sparkles size={18} /></div><h3>Your personal operating system.</h3><p>Plan your future. Organize your present. Track your progress.</p><div className="settings-aside-stats"><span><strong>{workspace.tasks.length}</strong> tasks</span><span><strong>{workspace.plans.length}</strong> plans</span><span><strong>{workspace.visions.length}</strong> visions</span></div></div></aside></div>
@@ -1241,6 +1292,16 @@ export default function Home() {
         </div>
         <nav className="mobile-nav" aria-label="Mobile navigation">{[navigation[0], navigation[1], navigation[2], navigation[3], navigation[4]].map(({ name, icon: Icon }) => <button key={name} className={cn(section === name && "mobile-nav-active")} onClick={() => goTo(name)}><Icon size={19} /><span>{name === "Overview" ? "Home" : name === "Daily to-do" ? "Tasks" : name === "My planner" ? "Plans" : name === "Vision board" ? "Vision" : name}</span></button>)}</nav>
       </main>
+      {authPromptOpen && dbEnabled && !accountIdentifier && <div className="auth-prompt-backdrop" role="presentation">
+        <section className="auth-prompt-card" role="dialog" aria-modal="true" aria-labelledby="auth-prompt-title">
+          <div className="brand-mark"><Sparkles size={18} /></div>
+          <p className="eyebrow">WELCOME TO NORTHSTAR</p>
+          <h1 id="auth-prompt-title">{authIntent === "signup" ? "Create your account" : "Welcome back"}</h1>
+          <p className="auth-prompt-copy">Use your phone number to save your plans and keep them in sync across your devices.</p>
+          {accountAccessForm}
+          <button className="auth-continue-button" type="button" onClick={continueWithoutAccount}>Continue without an account</button>
+        </section>
+      </div>}
       {editor && <EditorDialog editor={editor} defaultDate={section === "Overview" ? todayISO() : selectedDate} close={() => setEditor(null)} save={saveEditor} deleteTask={editor.kind === "task" && editor.item ? () => { if (window.confirm("Delete this task? This cannot be undone.")) { setWorkspace((current) => ({ ...current, tasks: current.tasks.filter((task) => task.id !== editor.item?.id) })); if (editor.item) void deleteCloudRecord("daily_tasks", editor.item.id); setEditor(null); } } : undefined} />}
       {notice && <div className="toast"><CheckCircle2 size={17} />{notice}<button className="icon-button" onClick={() => setNotice("")} aria-label="Dismiss message"><X size={14} /></button></div>}
     </div>

@@ -47,7 +47,7 @@ npm run build
 
 4. In **Authentication → URL Configuration**, allow your local URL (`http://localhost:3000`) and your deployed site URL as redirect URLs for email sign-in.
 5. In **Authentication → Sign In / Providers**, enable **Phone** and configure an SMS provider and message template. Northstar sends a 6-digit OTP; enter the phone number with its `+` country code (E.164 format).
-6. Enable the email provider too if you want to keep magic-link sign-in. Restart the Next.js dev server after changing environment variables, then open **Settings → Account & sync**, select **Phone OTP**, request a code, and verify it. Sign in with the same phone number on each device to sync the same account. Phone sign-in does not automatically merge with an existing email account.
+6. Enable the email provider too if you want to keep magic-link sign-in. Restart the Next.js dev server after changing environment variables. On a new visit, users can create an account or sign in with their existing phone number or email link. Northstar keeps users signed in on this device by default; uncheck **Keep me signed in** to end the session when the browser tab closes. Users can sign out in **Settings → Account & sync**. Sign in with the same phone number on each device to sync the same account. Phone sign-in does not automatically merge with an existing email account.
 
 The migration creates user-owned profile, planning period, milestone, task, vision, and document tables with row-level security. It creates private `vision-images` and `personal-documents` Storage buckets. Signed-in uploads are restricted to each user’s folder; vision images are limited to 5 MB and documents to 20 MB. Do not use a Supabase `service_role` key in this frontend app.
 
