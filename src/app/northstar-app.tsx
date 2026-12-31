@@ -45,6 +45,11 @@ const greeting = () => {
 };
 const friendlyDate = (date: string) =>
   new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric" }).format(new Date(`${date}T12:00:00`));
+const planAlarmKey = (plan: Plan) => `${plan.id}:${plan.endDate}`;
+const planAlarmTime = (endDate: string) => {
+  const alarm = new Date(`${endDate}T09:00:00`);
+  return Number.isNaN(alarm.getTime()) ? null : alarm.getTime();
+};
 const fileSizeLabel = (size: number) => size >= 1024 * 1024
   ? `${(size / (1024 * 1024)).toFixed(1)} MB`
   : `${Math.max(1, Math.round(size / 1024))} KB`;
@@ -100,6 +105,9 @@ export default function Home() {
   const [visionImages, setVisionImages] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState("");
   const [showNotifications, setShowNotifications] = useState(false);
+  const [planAlarmNotices, setPlanAlarmNotices] = useState<Plan[]>([]);
+  const processedPlanAlarmsRef = useRef(new Set<string>());
+  const alarmStorageWarningRef = useRef(false);
   const importRef = useRef<HTMLInputElement>(null);
   const dbEnabled = isSupabaseConfigured();
   const supabase = useMemo(() => getSupabase(), []);
@@ -154,6 +162,76 @@ export default function Home() {
     }
     document.documentElement.dataset.theme = workspace.theme;
   }, [announce, ready, workspace]);
+
+  useEffect(() => {
+    if (!ready) return;
+
+    const checkPlanAlarms = () => {
+      const sentAlarmKeys = new Set(processedPlanAlarmsRef.current);
+      try {
+        const saved = window.localStorage.getItem("northstar.plan-alarms.v1");
+        if (saved) {
+          const parsed: unknown = JSON.parse(saved);
+          if (!Array.isArray(parsed) || !parsed.every((key) => typeof key === "string")) {
+            throw new Error("Saved plan alarm state is invalid.");
+          }
+          parsed.forEach((key: string) => sentAlarmKeys.add(key));
+        }
+      } catch (error) {
+        console.error("Could not load saved plan alarm state", error);
+        if (!alarmStorageWarningRef.current) {
+          alarmStorageWarningRef.current = true;
+          announce("Could not load saved plan alarm status. Plan reminders may repeat.");
+        }
+      }
+
+      const now = Date.now();
+      const duePlans = workspace.plans.filter((plan) => {
+        if (plan.archived || sentAlarmKeys.has(planAlarmKey(plan))) return false;
+        const alarmAt = planAlarmTime(plan.endDate);
+        return alarmAt !== null && alarmAt <= now;
+      });
+      if (!duePlans.length) return;
+
+      const nextKeys = new Set([...sentAlarmKeys, ...duePlans.map(planAlarmKey)]);
+      processedPlanAlarmsRef.current = nextKeys;
+      try {
+        window.localStorage.setItem("northstar.plan-alarms.v1", JSON.stringify([...nextKeys]));
+      } catch (error) {
+        console.error("Could not save plan alarm state", error);
+        if (!alarmStorageWarningRef.current) {
+          alarmStorageWarningRef.current = true;
+          announce("Could not save plan alarm status. A reminder may appear again.");
+        }
+      }
+
+      setPlanAlarmNotices((current) => {
+        const currentKeys = new Set(current.map(planAlarmKey));
+        return [...current, ...duePlans.filter((plan) => !currentKeys.has(planAlarmKey(plan)))];
+      });
+
+      if ("Notification" in window && Notification.permission === "granted") {
+        duePlans.forEach((plan) => {
+          try {
+            new Notification(`Plan reminder: ${plan.title}`, {
+              body: plan.endDate < todayISO()
+                ? "This plan’s end date passed while Northstar was closed."
+                : "This plan reaches its end date today.",
+              icon: `${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/northstar.svg`,
+              tag: `northstar-plan-${planAlarmKey(plan)}`,
+            });
+          } catch (error) {
+            console.error("Could not show a plan alarm notification", error);
+            announce("Northstar could not show a browser alarm. Check notification permissions in Settings.");
+          }
+        });
+      }
+    };
+
+    checkPlanAlarms();
+    const interval = window.setInterval(checkPlanAlarms, 30_000);
+    return () => window.clearInterval(interval);
+  }, [announce, ready, workspace.plans]);
 
   useEffect(() => {
     if (!supabase) return;
@@ -819,6 +897,17 @@ export default function Home() {
             </button>
           </div>
         </header>
+        {planAlarmNotices.length > 0 && <aside className="plan-alarm-notice" role="alert">
+          <div className="plan-alarm-icon"><Bell size={17} /></div>
+          <div className="plan-alarm-copy">
+            <strong>{planAlarmNotices.length === 1 ? "Plan end-date reminder" : `${planAlarmNotices.length} plan end-date reminders`}</strong>
+            <p>{planAlarmNotices.map((plan) => `${plan.title} — ${plan.endDate < todayISO() ? "end date passed" : "ends today"}`).join(" · ")}</p>
+            <small>{"Notification" in window && Notification.permission === "granted"
+              ? "Browser alarm sent."
+              : "Enable browser notifications in Settings for pop-up alarms."}</small>
+          </div>
+          <button className="icon-button" onClick={() => setPlanAlarmNotices([])} aria-label="Dismiss plan reminders"><X size={15} /></button>
+        </aside>}
 
         <div className="page-scroll">
           {section === "Overview" && <section className="page-content dashboard-page">
@@ -864,7 +953,7 @@ export default function Home() {
           </section>}
 
           {section === "My planner" && <section className="page-content">
-            <PageIntro eyebrow="MAKE ROOM FOR THE LONG GAME" title="My planner" subtitle="Shape your goals into a timeline that feels doable." action={<button className="button button-primary" onClick={() => setEditor({ kind: "plan" })}><Plus size={16} /> Create a plan</button>} />
+            <PageIntro eyebrow="MAKE ROOM FOR THE LONG GAME" title="My planner" subtitle="Each plan reminds you at 9:00 AM local time on its end date while Northstar is open; missed reminders appear the next time you open it." action={<button className="button button-primary" onClick={() => setEditor({ kind: "plan" })}><Plus size={16} /> Create a plan</button>} />
             <div className="filter-toolbar"><div className="filter-tabs">{["All plans", "Active", "Upcoming", "Completed", "Archived"].map((filter) => <button key={filter} className={cn("filter-tab", planFilter === filter && "selected")} onClick={() => setPlanFilter(filter)}>{filter}</button>)}</div><form className="planner-search" onSubmit={(event) => event.preventDefault()}><Search size={14} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search plans & milestones…" aria-label="Search plans and milestones" />{search && <button type="button" className="icon-button" onClick={() => setSearch("")} aria-label="Clear search"><X size={13} /></button>}</form><span className="muted small">{filteredPlans.length} planning {filteredPlans.length === 1 ? "period" : "periods"}</span></div>
             {filteredPlans.length ? <div className="plans-list">{filteredPlans.sort((a, b) => a.startDate.localeCompare(b.startDate)).map((plan) => {
               const pct = progressFor(plan.goals);
@@ -878,7 +967,7 @@ export default function Home() {
                 <div className="timeline-track"><div className="timeline-start">{formatDate(plan.startDate)}</div><div className="timeline-line"><span style={{ left: `${timelineProgress(plan)}%` }} /></div><div className="timeline-end">{formatDate(plan.endDate)}</div></div>
                 <div className="milestones-header"><strong>Milestones <span>{plan.goals.length}</span></strong><button className="text-button" onClick={() => setEditor({ kind: "goal", planId: plan.id })}><Plus size={14} /> Add milestone</button></div>
                 {plan.goals.length ? <div className="milestones">{plan.goals.map((goal) => <div className="milestone-row" key={goal.id}><button className={cn("check-button", goal.done && "checked")} onClick={() => toggleGoal(plan.id, goal.id)} aria-label={goal.done ? "Mark milestone incomplete" : "Complete milestone"}>{goal.done && <Check size={12} />}</button><span className={cn(goal.done && "strike")}>{goal.title}</span>{goal.dueDate && <small><CalendarDays size={12} />{formatDate(goal.dueDate)}</small>}<button className="icon-button milestone-edit" onClick={() => setEditor({ kind: "goal", planId: plan.id, item: goal })} aria-label="Edit milestone"><Ellipsis size={16} /></button></div>)}</div> : <p className="milestone-empty">Add milestones to make the journey measurable.</p>}
-                <div className="plan-footer"><span><Clock3 size={14} />{status === "Completed" ? "Period complete" : status === "Upcoming" ? "Starts soon" : `${daysRemaining} days remaining`}</span><span>{plan.goals.filter((goal) => goal.done).length} of {plan.goals.length} milestones complete</span><button className="icon-button delete-action" onClick={() => deletePlan(plan)} aria-label="Delete plan"><Trash2 size={15} /></button></div>
+                <div className="plan-footer"><span><Clock3 size={14} />{status === "Completed" ? "Period complete" : status === "Upcoming" ? "Starts soon" : `${daysRemaining} days remaining`}</span><span>{plan.goals.filter((goal) => goal.done).length} of {plan.goals.length} milestones complete</span><span><Bell size={13} />{plan.archived ? "Alarm paused" : plan.endDate < todayISO() ? "End date passed" : "9:00 AM alarm"}</span><button className="icon-button delete-action" onClick={() => deletePlan(plan)} aria-label="Delete plan"><Trash2 size={15} /></button></div>
               </article>;
             })}</div> : <EmptyState icon={<Target size={24} />} title="A plan gives your goals a home" detail="Choose a date range and turn your next big idea into milestones." action="Create a plan" onAction={() => setEditor({ kind: "plan" })} />}
           </section>}
@@ -944,7 +1033,7 @@ export default function Home() {
             <div className="settings-layout"><div className="settings-main">
               <section className="panel settings-card"><div className="settings-heading"><div className="settings-icon settings-lavender"><Settings size={18} /></div><div><h3>Personal details</h3><p>How you show up in your workspace.</p></div></div><label className="form-field"><span>Your name</span><input value={workspace.name} onChange={(event) => setWorkspace((current) => ({ ...current, name: event.target.value }))} placeholder="What should we call you?" /></label></section>
               <section className="panel settings-card"><div className="settings-heading"><div className="settings-icon settings-blue"><Sun size={18} /></div><div><h3>Appearance</h3><p>Choose the feel that’s right for you.</p></div></div><div className="theme-options"><button className={cn("theme-option", workspace.theme === "light" && "theme-selected")} onClick={() => setWorkspace((current) => ({ ...current, theme: "light" }))}><span className="theme-swatch light-swatch"><Sun size={17} /></span><strong>Light</strong>{workspace.theme === "light" && <Check size={15} />}</button><button className={cn("theme-option", workspace.theme === "dark" && "theme-selected")} onClick={() => setWorkspace((current) => ({ ...current, theme: "dark" }))}><span className="theme-swatch dark-swatch"><Moon size={17} /></span><strong>Dark</strong>{workspace.theme === "dark" && <Check size={15} />}</button></div></section>
-              <section className="panel settings-card"><div className="settings-heading"><div className="settings-icon settings-green"><Bell size={18} /></div><div><h3>Reminders</h3><p>Allow Northstar to send browser notifications.</p></div></div><button className="button button-outline" onClick={requestNotifications}>Enable notifications</button></section>
+              <section className="panel settings-card"><div className="settings-heading"><div className="settings-icon settings-green"><Bell size={18} /></div><div><h3>Reminders</h3><p>Enable browser alerts for tasks and 9:00 AM plan end-date alarms.</p></div></div><button className="button button-outline" onClick={requestNotifications}>Enable notifications</button></section>
               <section className="panel settings-card"><div className="settings-heading"><div className="settings-icon settings-lavender"><Download size={18} /></div><div><h3>Install Northstar</h3><p>{isInstalled ? "Northstar is installed on this device." : "Add your daily planner to your phone’s home screen."}</p></div></div>{isInstalled ? <p className="local-note install-note"><span className="status-dot" />Installed — launch Northstar from your home screen.</p> : <div className="install-actions"><button className="button button-primary" onClick={() => void installApp()}><Download size={15} />Install app</button><p>{isIOS ? "On iPhone or iPad: open this page in Safari, tap Share, then Add to Home Screen." : "On Android: open this page in Chrome and choose Install app or Add to Home screen from the browser menu."}</p></div>}</section>
               <section className="panel settings-card"><div className="settings-heading"><div className="settings-icon settings-peach"><Download size={18} /></div><div><h3>Your data</h3><p>Take a backup or restore a workspace from a file.</p></div></div><div className="settings-actions"><button className="button button-outline" onClick={exportWorkspace}><Download size={15} /> Export backup</button><button className="button button-outline" onClick={() => importRef.current?.click()}><Upload size={15} /> Import backup</button><input ref={importRef} className="visually-hidden" type="file" accept="application/json,.json" onChange={(event) => void importWorkspace(event.target.files?.[0])} /></div></section>
               <section className="panel settings-card"><div className="settings-heading"><div className="settings-icon settings-blue"><LogIn size={18} /></div><div><h3>Account & sync</h3><p>{dbEnabled ? "Sign in to access your workspace across devices." : "Connect Supabase to enable secure cloud backup and sync."}</p></div></div>{userEmail ? <div className="account-connected"><div className="account-status"><span className="status-dot" />Connected as <strong>{userEmail}</strong></div><button className="button button-outline" onClick={() => void signOut()}><LogOut size={15} /> Sign out</button></div> : dbEnabled ? <form className="signin-form" onSubmit={signIn}><input name="email" type="email" placeholder="you@example.com" required aria-label="Email address" /><button className="button button-primary" type="submit">Send sign-in link <ArrowRight size={15} /></button>{authMessage && <p className="form-hint">{authMessage}</p>}</form> : <p className="local-note"><span className="status-dot" />Local-only mode is active. Your data stays in this browser until Supabase is configured.</p>}</section>

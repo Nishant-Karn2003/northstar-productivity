@@ -62,6 +62,7 @@ The repository includes a GitHub Actions workflow that builds and deploys the st
 4. To enable Supabase sync, add `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` as repository Actions variables under **Settings → Secrets and variables → Actions → Variables**. Then rerun the workflow and add the GitHub Pages URL to Supabase Auth’s allowed redirect URLs.
 
 Without those Supabase variables, the public site works in local-only mode and browser data does not sync between devices.
+Plan end-date alarms fire at 9:00 AM local time while Northstar is open. If the site is closed at that time, the reminder appears the next time it is opened. Browser notifications require permission under **Settings → Reminders**; delivery while fully closed requires a push-notification backend.
 
 ## Install on mobile
 
@@ -77,6 +78,7 @@ Sign in to the same Supabase account on each device to sync account data. In loc
 - Dashboard with daily progress, checklist preview, upcoming tasks, active plans, and rotating daily quote.
 - Daily task creation, editing, completion, search, priority filtering, reorder controls, and date navigation.
 - Custom date-range plans with progress, milestones, deadlines, archive controls, and status filters.
+- Automatic 9:00 AM local-time alarms on plan end dates, with a catch-up reminder after reopening the app.
 - Vision cards with categories, target dates, affirmations, status, pinning, public image URLs, and image uploads.
 - A private document library for PDF, Office, text, CSV, and Markdown files, with search, download, and delete controls.
 - Calendar overview, light/dark theme, JSON backup import/export, and mobile bottom navigation.
