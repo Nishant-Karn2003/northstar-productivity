@@ -825,7 +825,10 @@ export default function Home() {
       window.localStorage.setItem(authPersistenceKey, String(keepSignedIn));
       const { error } = await supabase.auth.signInWithOtp({ phone, options: { shouldCreateUser } });
       if (error) {
-        setAuthMessage(error.message);
+        const message = /unsupported phone provider/i.test(error.message)
+          ? "Phone OTP isn't configured yet. Set up an SMS provider in Supabase, or choose Email link for now."
+          : error.message;
+        setAuthMessage(message);
         setAuthMessageIsError(true);
       } else {
         setPhoneForOtp(phone);
