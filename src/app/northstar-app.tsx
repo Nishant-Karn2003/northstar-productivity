@@ -822,8 +822,8 @@ export default function Home() {
     event.preventDefault();
     if (!supabase || !emailForOtp) return;
     const token = String(new FormData(event.currentTarget).get("token") ?? "").trim();
-    if (!/^\d{6}$/.test(token)) {
-      setAuthMessage("Enter the 6-digit code from your email.");
+    if (!/^\d{8}$/.test(token)) {
+      setAuthMessage("Enter the 8-digit code from your email.");
       setAuthMessageIsError(true);
       return;
     }
@@ -991,8 +991,8 @@ export default function Home() {
     </div>
     {emailOtpRequested
       ? <form className="signin-form" onSubmit={verifyEmailOtp}>
-        <p className="auth-form-note">Enter the 6-digit code sent to <strong>{emailForOtp}</strong>.</p>
-        <input className="auth-otp-input" name="token" type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} placeholder="123456" required aria-label="6-digit email verification code" />
+        <p className="auth-form-note">Enter the 8-digit code sent to <strong>{emailForOtp}</strong>.</p>
+        <input className="auth-otp-input" name="token" type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{8}" maxLength={8} placeholder="12345678" required aria-label="8-digit email verification code" />
         <button className="button button-primary" type="submit" disabled={authBusy}>{authBusy ? "Verifying…" : "Verify code"}</button>
         <div className="auth-action-group">
           <button className="button button-outline" type="button" disabled={authBusy} onClick={() => void requestEmailOtp(emailForOtp)}>{authBusy ? "Sending…" : "Resend code"}</button>
