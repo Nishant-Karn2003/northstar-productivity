@@ -17,7 +17,7 @@ npm install
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000). Northstar starts with example content so you can explore the dashboard. Your changes are stored in this browser automatically. To clear the local demo and begin again, remove the `northstar.workspace.v1` entry from browser local storage.
+Open [http://localhost:3000](http://localhost:3000). New workspaces start empty, and changes are saved in the current browser automatically.
 
 Useful checks:
 
@@ -45,12 +45,13 @@ npm run build
    supabase db push
    ```
 
-4. In **Authentication → URL Configuration**, allow your local URL (`http://localhost:3000`) and your deployed site URL as redirect URLs. Configure the email provider for magic-link sign-in.
-5. Restart the Next.js dev server after changing environment variables. Open **Settings → Account & sync**, request a sign-in link, then open it in the app.
+4. In **Authentication → URL Configuration**, allow your local URL (`http://localhost:3000`) and your deployed site URL as redirect URLs for email sign-in.
+5. In **Authentication → Sign In / Providers**, enable **Phone** and configure an SMS provider and message template. Northstar sends a 6-digit OTP; enter the phone number with its `+` country code (E.164 format).
+6. Enable the email provider too if you want to keep magic-link sign-in. Restart the Next.js dev server after changing environment variables, then open **Settings → Account & sync**, select **Phone OTP**, request a code, and verify it. Sign in with the same phone number on each device to sync the same account. Phone sign-in does not automatically merge with an existing email account.
 
 The migration creates user-owned profile, planning period, milestone, task, vision, and document tables with row-level security. It creates private `vision-images` and `personal-documents` Storage buckets. Signed-in uploads are restricted to each user’s folder; vision images are limited to 5 MB and documents to 20 MB. Do not use a Supabase `service_role` key in this frontend app.
 
-If either public Supabase variable is missing, Northstar clearly shows **Local mode** and keeps workspace records in browser local storage. Uploaded local files are stored in IndexedDB and remain on that browser/device. Once signed in, document bytes are stored in the user's private Supabase Storage folder and their metadata syncs through owner-protected tables. Local-only documents do not automatically move to the cloud when signing in; upload them again while signed in to make them available on other devices. Local demo data is used as a starter workspace if no saved data or cloud data exists. Use **Settings → Export backup** to keep a portable JSON copy of workspace records; upload file contents separately if you need a copy of documents.
+If either public Supabase variable is missing, Northstar clearly shows **Local mode** and keeps workspace records in browser local storage. Fresh workspaces have no sample tasks, plans, or visions. Uploaded local files are stored in IndexedDB and remain on that browser/device. Once signed in, document bytes are stored in the user's private Supabase Storage folder and their metadata syncs through owner-protected tables. Local-only documents do not automatically move to the cloud when signing in; upload them again while signed in to make them available on other devices. Use **Settings → Export backup** to keep a portable JSON copy of workspace records; upload file contents separately if you need a copy of documents.
 
 ## Deploy to GitHub Pages
 

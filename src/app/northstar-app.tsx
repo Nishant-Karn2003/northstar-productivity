@@ -105,7 +105,7 @@ export default function Home() {
   const [calendarDate, setCalendarDate] = useState(() => new Date());
   const [mobileMenu, setMobileMenu] = useState(false);
   const [ready, setReady] = useState(false);
-  const [userEmail, setUserEmail] = useState("");
+  const [accountIdentifier, setAccountIdentifier] = useState("");
   const [documentTitle, setDocumentTitle] = useState("");
   const [documentCategory, setDocumentCategory] = useState("Personal");
   const [documentPriority, setDocumentPriority] = useState<Priority>("Medium");
@@ -118,6 +118,11 @@ export default function Home() {
   const [isInstalled, setIsInstalled] = useState(false);
   const [isIOS, setIsIOS] = useState(false);
   const [authMessage, setAuthMessage] = useState("");
+  const [authMessageIsError, setAuthMessageIsError] = useState(false);
+  const [authMode, setAuthMode] = useState<"email" | "phone">("email");
+  const [phoneForOtp, setPhoneForOtp] = useState("");
+  const [phoneOtpRequested, setPhoneOtpRequested] = useState(false);
+  const [authBusy, setAuthBusy] = useState(false);
   const [syncMessage, setSyncMessage] = useState("");
   const [cloudInitialized, setCloudInitialized] = useState(false);
   const [visionImages, setVisionImages] = useState<Record<string, string>>({});
@@ -256,7 +261,7 @@ export default function Home() {
     let active = true;
     supabase.auth.getSession().then(async ({ data }) => {
       if (!active || !data.session) return;
-      setUserEmail(data.session.user.email ?? "");
+      setAccountIdentifier(data.session.user.email ?? data.session.user.phone ?? "");
       setSyncMessage("Loading your workspace…");
       try {
         const [profile, tasks, plans, goals, visions, documents] = await Promise.all([
@@ -332,9 +337,9 @@ export default function Home() {
           setWorkspace(emptyWorkspace());
           setCloudInitialized(false);
         }
-        setUserEmail(session.user.email ?? "");
+        setAccountIdentifier(session.user.email ?? session.user.phone ?? "");
       } else if (active) {
-        setUserEmail("");
+        setAccountIdentifier("");
         setSyncMessage("");
         setCloudInitialized(false);
       }
@@ -346,7 +351,7 @@ export default function Home() {
   }, [announce, supabase]);
 
   useEffect(() => {
-    if (!supabase || !userEmail || !ready || !cloudInitialized) return;
+    if (!supabase || !accountIdentifier || !ready || !cloudInitialized) return;
     let cancelled = false;
     const persist = async () => {
       const { data: authData } = await supabase.auth.getUser();
@@ -410,10 +415,10 @@ export default function Home() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [announce, cloudInitialized, ready, supabase, userEmail, workspace]);
+  }, [accountIdentifier, announce, cloudInitialized, ready, supabase, workspace]);
 
   const deleteCloudRecord = async (table: string, id: string) => {
-    if (!supabase || !userEmail) return;
+    if (!supabase || !accountIdentifier) return;
     try {
       const { data: authData, error: authError } = await supabase.auth.getUser();
       if (authError || !authData.user) throw authError ?? new Error("Your session has expired.");
@@ -458,7 +463,7 @@ export default function Home() {
       storageKey: `local:${id}`,
     };
     try {
-      if (supabase && userEmail) {
+      if (supabase && accountIdentifier) {
         const { data: authData, error: authError } = await supabase.auth.getUser();
         if (authError || !authData.user) throw authError ?? new Error("Your session has expired. Sign in before uploading.");
         const path = `${authData.user.id}/${id}-${file.name.replace(/[^a-zA-Z0-9._-]/g, "-")}`;
@@ -478,7 +483,7 @@ export default function Home() {
       setDocumentNotes("");
       const input = window.document.getElementById("document-file-input");
       if (input instanceof HTMLInputElement) input.value = "";
-      announce(supabase && userEmail ? "Document uploaded and saved to your account." : "Document saved on this device.");
+      announce(supabase && accountIdentifier ? "Document uploaded and saved to your account." : "Document saved on this device.");
     } catch (error) {
       console.error("Could not save Northstar document", error);
       announce(error instanceof Error ? `Upload failed: ${error.message}` : "Could not save this document.");
@@ -490,7 +495,7 @@ export default function Home() {
   const downloadDocument = async (document: DocumentRecord) => {
     try {
       if (document.storageKey.startsWith("storage:")) {
-        if (!supabase || !userEmail) throw new Error("Sign in to download this private document.");
+        if (!supabase || !accountIdentifier) throw new Error("Sign in to download this private document.");
         const path = document.storageKey.slice("storage:".length);
         const { data, error } = await supabase.storage.from("personal-documents")
           .createSignedUrl(path, 60, { download: document.fileName });
@@ -520,7 +525,7 @@ export default function Home() {
     if (!window.confirm(`Permanently delete “${document.fileName}”?`)) return;
     try {
       if (document.storageKey.startsWith("storage:")) {
-        if (!supabase || !userEmail) throw new Error("Sign in to delete this private document.");
+        if (!supabase || !accountIdentifier) throw new Error("Sign in to delete this private document.");
         const path = document.storageKey.slice("storage:".length);
         const { error } = await supabase.storage.from("personal-documents").remove([path]);
         if (error) throw error;
@@ -547,7 +552,7 @@ export default function Home() {
   };
 
   useEffect(() => {
-    if (!supabase || !userEmail) return;
+    if (!supabase || !accountIdentifier) return;
     let active = true;
     const resolveImages = async () => {
       const storedImages = workspace.visions.filter((card) => card.image.startsWith("storage:"));
@@ -565,7 +570,7 @@ export default function Home() {
       if (active) announce("Could not load an uploaded vision image. Check your Supabase Storage setup.");
     });
     return () => { active = false; };
-  }, [announce, supabase, userEmail, workspace.visions]);
+  }, [accountIdentifier, announce, supabase, workspace.visions]);
 
   const todaysTasks = workspace.tasks
     .filter((task) => task.date === todayISO())
@@ -659,7 +664,7 @@ export default function Home() {
           announce("Choose an image under 5 MB.");
           return;
         }
-        if (supabase && userEmail) {
+        if (supabase && accountIdentifier) {
           const { data: authData, error: authError } = await supabase.auth.getUser();
           if (authError || !authData.user) {
             announce("Sign in again before uploading a vision image.");
@@ -725,7 +730,7 @@ export default function Home() {
     if (!window.confirm(`Permanently delete “${card.title}”?`)) return;
     setWorkspace((current) => ({ ...current, visions: current.visions.filter((item) => item.id !== card.id) }));
     void deleteCloudRecord("vision_cards", card.id);
-    if (supabase && userEmail && card.image.startsWith("storage:")) {
+    if (supabase && accountIdentifier && card.image.startsWith("storage:")) {
       const path = card.image.slice("storage:".length);
       void supabase.storage.from("vision-images").remove([path]).then(({ error }) => {
         if (error) {
@@ -772,12 +777,93 @@ export default function Home() {
     if (!supabase) return;
     const email = String(new FormData(event.currentTarget).get("email") ?? "").trim();
     if (!email) return;
-    const { error } = await supabase.auth.signInWithOtp({ email, options: { emailRedirectTo: window.location.origin } });
-    if (error) {
-      setAuthMessage(error.message);
-    } else {
-      setAuthMessage("Magic link sent. Check your inbox to sign in.");
+    setAuthBusy(true);
+    setAuthMessage("");
+    setAuthMessageIsError(false);
+    try {
+      const { error } = await supabase.auth.signInWithOtp({ email, options: { emailRedirectTo: window.location.origin } });
+      if (error) {
+        setAuthMessage(error.message);
+        setAuthMessageIsError(true);
+      } else {
+        setAuthMessage("Magic link sent. Check your inbox to sign in.");
+      }
+    } catch (error) {
+      setAuthMessage(error instanceof Error ? error.message : "Could not send the sign-in link.");
+      setAuthMessageIsError(true);
+    } finally {
+      setAuthBusy(false);
     }
+  };
+  const requestPhoneOtp = async (phone: string) => {
+    if (!supabase) return;
+    setAuthBusy(true);
+    setAuthMessage("");
+    setAuthMessageIsError(false);
+    try {
+      const { error } = await supabase.auth.signInWithOtp({ phone, options: { shouldCreateUser: true } });
+      if (error) {
+        setAuthMessage(error.message);
+        setAuthMessageIsError(true);
+      } else {
+        setPhoneForOtp(phone);
+        setPhoneOtpRequested(true);
+        setAuthMessage(`A verification code was sent to ${phone}.`);
+      }
+    } catch (error) {
+      setAuthMessage(error instanceof Error ? error.message : "Could not send the verification code.");
+      setAuthMessageIsError(true);
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+  const sendPhoneOtp = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const phone = String(new FormData(event.currentTarget).get("phone") ?? "").trim().replace(/[\s()-]/g, "");
+    if (!/^\+[1-9]\d{7,14}$/.test(phone)) {
+      setAuthMessage("Enter a valid phone number with its + country code, such as +14155552671.");
+      setAuthMessageIsError(true);
+      return;
+    }
+    setPhoneOtpRequested(false);
+    void requestPhoneOtp(phone);
+  };
+  const verifyPhoneOtp = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!supabase || !phoneForOtp) return;
+    const token = String(new FormData(event.currentTarget).get("token") ?? "").trim();
+    if (!/^\d{6}$/.test(token)) {
+      setAuthMessage("Enter the 6-digit code from your text message.");
+      setAuthMessageIsError(true);
+      return;
+    }
+    setAuthBusy(true);
+    setAuthMessage("");
+    setAuthMessageIsError(false);
+    try {
+      const { data, error } = await supabase.auth.verifyOtp({ phone: phoneForOtp, token, type: "sms" });
+      if (error) {
+        setAuthMessage(error.message);
+        setAuthMessageIsError(true);
+      } else {
+        setAccountIdentifier(data.user?.email ?? data.user?.phone ?? phoneForOtp);
+        setPhoneOtpRequested(false);
+        setPhoneForOtp("");
+        setAuthMessage("Phone verified. Your workspace is syncing.");
+      }
+    } catch (error) {
+      setAuthMessage(error instanceof Error ? error.message : "Could not verify the code.");
+      setAuthMessageIsError(true);
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+  const changeAuthMethod = (mode: "email" | "phone") => {
+    setAuthMode(mode);
+    setPhoneOtpRequested(false);
+    setPhoneForOtp("");
+    setAuthMessage("");
+    setAuthMessageIsError(false);
   };
   const signOut = async () => {
     if (!supabase) return;
@@ -786,8 +872,11 @@ export default function Home() {
       announce(`Sign out failed: ${error.message}`);
       return;
     }
-    setUserEmail("");
+    setAccountIdentifier("");
     setSyncMessage("");
+    setPhoneOtpRequested(false);
+    setPhoneForOtp("");
+    setAuthMessage("");
     announce("Signed out. This device's saved workspace remains available.");
   };
 
@@ -809,7 +898,7 @@ export default function Home() {
         throw new Error("This file is not a Northstar backup.");
       }
       if (!window.confirm("Replace your current workspace with this backup?")) return;
-      if (supabase && userEmail) {
+      if (supabase && accountIdentifier) {
         const { data: authData, error: authError } = await supabase.auth.getUser();
         if (authError || !authData.user) throw authError ?? new Error("Your session has expired.");
         for (const table of ["planning_goals", "planning_periods", "daily_tasks", "vision_cards"]) {
@@ -916,7 +1005,7 @@ export default function Home() {
         <div className="sidebar-bottom">
           <div className="sidebar-quote"><div className="quote-stars"><Sparkles size={14} /> A little reminder</div><p>Small steps every day add up to remarkable things.</p></div>
           <button onClick={() => goTo("Settings")} className={cn("nav-item", section === "Settings" && "nav-active")}><Settings size={18} strokeWidth={1.8} /><span>Settings</span></button>
-          <div className="profile-row"><div className="profile-avatar">{workspace.name?.slice(0, 1).toUpperCase() || "A"}</div><div className="profile-copy"><strong>{workspace.name || "Your space"}</strong><small>{userEmail || "Personal workspace"}</small></div><button className="icon-button" onClick={() => goTo("Settings")} aria-label="Account options"><Ellipsis size={17} /></button></div>
+          <div className="profile-row"><div className="profile-avatar">{workspace.name?.slice(0, 1).toUpperCase() || "A"}</div><div className="profile-copy"><strong>{workspace.name || "Your space"}</strong><small>{accountIdentifier || "Personal workspace"}</small></div><button className="icon-button" onClick={() => goTo("Settings")} aria-label="Account options"><Ellipsis size={17} /></button></div>
         </div>
       </aside>
       {mobileMenu && <button className="mobile-backdrop" onClick={() => setMobileMenu(false)} aria-label="Close navigation" />}
@@ -927,7 +1016,7 @@ export default function Home() {
           <div className="breadcrumbs"><span>Workspace</span><ChevronRight size={14} /><strong>{section}</strong></div>
           <div className="topbar-actions">
             <span className={cn("sync-pill", !dbEnabled && "local-pill")} title={syncMessage || (dbEnabled ? "Sign in to sync across devices" : "Data is saved in this browser")}>
-              <span className="status-dot" />{userEmail ? syncMessage || "Account connected" : "Local mode"}
+              <span className="status-dot" />{accountIdentifier ? syncMessage || "Account connected" : "Local mode"}
             </span>
             <div className="notification-wrap">
               <button className="icon-button notification-button" aria-label="Upcoming deadlines" onClick={() => setShowNotifications((show) => !show)}><Bell size={18} />{upcomingTasks.length > 0 && <span className="notification-dot" />}</button>
@@ -1035,7 +1124,7 @@ export default function Home() {
           {section === "Documents" && <section className="page-content">
             <PageIntro eyebrow="KEEP YOUR IMPORTANT FILES CLOSE" title="Documents" subtitle="Save the references, notes, and paperwork you need along the way." />
             <section className="panel document-upload-panel">
-              <div className="panel-heading"><div><p className="eyebrow">YOUR PRIVATE FILE CABINET</p><h3>Add a document</h3></div><div className="document-security"><span className="status-dot" />{userEmail ? "Private cloud storage" : "Saved on this device"}</div></div>
+              <div className="panel-heading"><div><p className="eyebrow">YOUR PRIVATE FILE CABINET</p><h3>Add a document</h3></div><div className="document-security"><span className="status-dot" />{accountIdentifier ? "Private cloud storage" : "Saved on this device"}</div></div>
               <form className="document-upload-form" onSubmit={(event) => void uploadDocument(event)}>
                 <label className="document-dropzone" htmlFor="document-file-input">
                   <input id="document-file-input" type="file" accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.md,.rtf,application/pdf,text/plain,text/csv" onChange={(event) => setDocumentFile(event.target.files?.[0] ?? null)} />
@@ -1052,7 +1141,7 @@ export default function Home() {
                   <button type="submit" className="button button-primary document-submit" disabled={!documentFile || documentUploadBusy}>{documentUploadBusy ? "Saving…" : <><Upload size={15} /> Save document</>}</button>
                 </div>
               </form>
-              {!userEmail && dbEnabled && <p className="document-local-note">You’re signed out. This document will be available only on this device until you sign in.</p>}
+              {!accountIdentifier && dbEnabled && <p className="document-local-note">You’re signed out. This document will be available only on this device until you sign in.</p>}
               {!dbEnabled && <p className="document-local-note">Local-only mode: files stay in this browser’s private storage and are not uploaded to a server.</p>}
             </section>
             <section className="panel document-list-panel">
@@ -1107,7 +1196,45 @@ export default function Home() {
               <section className="panel settings-card"><div className="settings-heading"><div className="settings-icon settings-green"><Bell size={18} /></div><div><h3>Reminders</h3><p>Enable browser alerts for tasks and 9:00 AM plan end-date alarms.</p></div></div><button className="button button-outline" onClick={requestNotifications}>Enable notifications</button></section>
               <section className="panel settings-card"><div className="settings-heading"><div className="settings-icon settings-lavender"><Download size={18} /></div><div><h3>Install Northstar</h3><p>{isInstalled ? "Northstar is installed on this device." : "Add your daily planner to your phone’s home screen."}</p></div></div>{isInstalled ? <p className="local-note install-note"><span className="status-dot" />Installed — launch Northstar from your home screen.</p> : <div className="install-actions"><button className="button button-primary" onClick={() => void installApp()}><Download size={15} />Install app</button><p>{isIOS ? "On iPhone or iPad: open this page in Safari, tap Share, then Add to Home Screen." : "On Android: open this page in Chrome and choose Install app or Add to Home screen from the browser menu."}</p></div>}</section>
               <section className="panel settings-card"><div className="settings-heading"><div className="settings-icon settings-peach"><Download size={18} /></div><div><h3>Your data</h3><p>Take a backup or restore a workspace from a file.</p></div></div><div className="settings-actions"><button className="button button-outline" onClick={exportWorkspace}><Download size={15} /> Export backup</button><button className="button button-outline" onClick={() => importRef.current?.click()}><Upload size={15} /> Import backup</button><input ref={importRef} className="visually-hidden" type="file" accept="application/json,.json" onChange={(event) => void importWorkspace(event.target.files?.[0])} /></div></section>
-              <section className="panel settings-card"><div className="settings-heading"><div className="settings-icon settings-blue"><LogIn size={18} /></div><div><h3>Account & sync</h3><p>{dbEnabled ? "Sign in to access your workspace across devices." : "Connect Supabase to enable secure cloud backup and sync."}</p></div></div>{userEmail ? <div className="account-connected"><div className="account-status"><span className="status-dot" />Connected as <strong>{userEmail}</strong></div><button className="button button-outline" onClick={() => void signOut()}><LogOut size={15} /> Sign out</button></div> : dbEnabled ? <form className="signin-form" onSubmit={signIn}><input name="email" type="email" placeholder="you@example.com" required aria-label="Email address" /><button className="button button-primary" type="submit">Send sign-in link <ArrowRight size={15} /></button>{authMessage && <p className="form-hint">{authMessage}</p>}</form> : <p className="local-note"><span className="status-dot" />Local-only mode is active. Your data stays in this browser until Supabase is configured.</p>}</section>
+              <section className="panel settings-card">
+                <div className="settings-heading">
+                  <div className="settings-icon settings-blue"><LogIn size={18} /></div>
+                  <div><h3>Account & sync</h3><p>{dbEnabled ? "Sign in with email or phone to access your workspace across devices." : "Connect Supabase to enable secure cloud backup and sync."}</p></div>
+                </div>
+                {accountIdentifier
+                  ? <div className="account-connected"><div className="account-status"><span className="status-dot" />Connected as <strong>{accountIdentifier}</strong></div><button className="button button-outline" onClick={() => void signOut()}><LogOut size={15} /> Sign out</button></div>
+                  : dbEnabled
+                    ? <>
+                      <div className="auth-methods" role="group" aria-label="Choose a sign-in method">
+                        <button type="button" className={cn("auth-method", authMode === "email" && "auth-method-active")} aria-pressed={authMode === "email"} disabled={authBusy} onClick={() => changeAuthMethod("email")}>Email link</button>
+                        <button type="button" className={cn("auth-method", authMode === "phone" && "auth-method-active")} aria-pressed={authMode === "phone"} disabled={authBusy} onClick={() => changeAuthMethod("phone")}>Phone OTP</button>
+                      </div>
+                      {authMode === "email"
+                        ? <form className="signin-form" onSubmit={signIn}>
+                          <input name="email" type="email" autoComplete="email" placeholder="you@example.com" required aria-label="Email address" />
+                          <button className="button button-primary" type="submit" disabled={authBusy}>{authBusy ? "Sending…" : <>Send sign-in link <ArrowRight size={15} /></>}</button>
+                          {authMessage && <p className={cn("form-hint", authMessageIsError && "form-hint-error")} role={authMessageIsError ? "alert" : "status"}>{authMessage}</p>}
+                        </form>
+                        : phoneOtpRequested
+                          ? <form className="signin-form" onSubmit={verifyPhoneOtp}>
+                            <p className="auth-form-note">Enter the 6-digit code sent to {phoneForOtp}.</p>
+                            <input className="auth-otp-input" name="token" type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} placeholder="123456" required aria-label="6-digit verification code" />
+                            <button className="button button-primary" type="submit" disabled={authBusy}>{authBusy ? "Verifying…" : "Verify code"}</button>
+                            <div className="auth-action-group">
+                              <button className="button button-outline" type="button" disabled={authBusy} onClick={() => void requestPhoneOtp(phoneForOtp)}>Resend code</button>
+                              <button className="button button-outline" type="button" disabled={authBusy} onClick={() => { setPhoneOtpRequested(false); setPhoneForOtp(""); setAuthMessage(""); setAuthMessageIsError(false); }}>Change number</button>
+                            </div>
+                            {authMessage && <p className={cn("form-hint", authMessageIsError && "form-hint-error")} role={authMessageIsError ? "alert" : "status"}>{authMessage}</p>}
+                          </form>
+                          : <form className="signin-form" onSubmit={sendPhoneOtp}>
+                            <input name="phone" type="tel" autoComplete="tel" placeholder="+14155552671" required aria-label="Phone number with country code" />
+                            <button className="button button-primary" type="submit" disabled={authBusy}>{authBusy ? "Sending code…" : <>Send OTP <ArrowRight size={15} /></>}</button>
+                            <p className="auth-form-note">Include + and your country calling code. Use the same number on each device to sync this account.</p>
+                            {authMessage && <p className={cn("form-hint", authMessageIsError && "form-hint-error")} role={authMessageIsError ? "alert" : "status"}>{authMessage}</p>}
+                          </form>}
+                    </>
+                    : <p className="local-note"><span className="status-dot" />Local-only mode is active. Your data stays in this browser until Supabase is configured.</p>}
+              </section>
             </div><aside className="settings-aside"><div className="settings-aside-card"><div className="brand-mark"><Sparkles size={18} /></div><h3>Your personal operating system.</h3><p>Plan your future. Organize your present. Track your progress.</p><div className="settings-aside-stats"><span><strong>{workspace.tasks.length}</strong> tasks</span><span><strong>{workspace.plans.length}</strong> plans</span><span><strong>{workspace.visions.length}</strong> visions</span></div></div></aside></div>
           </section>}
           <footer className="page-footer"><span>Made for the life you’re building</span><span>Northstar <i>✦</i></span></footer>
