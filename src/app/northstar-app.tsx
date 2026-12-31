@@ -4,7 +4,7 @@ import {
   Archive, ArrowDown, ArrowRight, ArrowUp, Bell, CalendarDays, Check, CheckCircle2,
   ChevronDown, ChevronLeft, ChevronRight, Circle, Clock3, Download, Ellipsis, Filter,
   FileText, Flag, Heart, ImagePlus, LayoutDashboard, ListChecks, LogIn, LogOut,
-  Menu, Moon, MoreHorizontal, Pin, Plus, Search, Settings, Sparkles, Sun, Target,
+  Menu, Moon, Pin, Plus, Search, Settings, Sparkles, Sun, Target,
   Trash2, Upload, X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
@@ -954,7 +954,7 @@ export default function Home() {
                 <div className="task-list-footer"><span>{completedToday} completed <span className="separator-dot">·</span> {todaysTasks.length - completedToday} remaining</span><div className="mini-progress"><i style={{ width: `${progressToday}%` }} /></div></div>
               </section>
               <section className="panel deadlines-panel">
-                <div className="panel-heading"><div><p className="eyebrow">STAY ON TRACK</p><h3>Coming up</h3></div><button className="icon-button subtle-icon" onClick={() => setShowNotifications((show) => !show)} aria-label="Show upcoming items"><MoreHorizontal size={19} /></button></div>
+                <div className="panel-heading"><div><p className="eyebrow">STAY ON TRACK</p><h3>Coming up</h3></div></div>
                 <div className="deadline-list">{upcomingTasks.slice(0, 3).map((task, index) => <div className="deadline-item" key={task.id}><div className={cn("deadline-icon", `deadline-${index + 1}`)}><CalendarDays size={16} /></div><div className="deadline-copy"><strong>{task.title}</strong><span>{task.category || "Personal"} · {task.dueDate === todayISO() ? "Due today" : `Due ${formatDate(task.dueDate)}`}</span></div><span className={cn("priority-mark", `priority-${task.priority.toLowerCase()}`)}>{task.priority}</span></div>)}
                   {upcomingTasks.length === 0 && <EmptyState icon={<CheckCircle2 size={22} />} title="Clear skies ahead" detail="No deadlines coming up. Enjoy the breathing room." />}
                 </div>

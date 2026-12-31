@@ -175,7 +175,6 @@ html[data-theme="dark"] .compact-task-title { color: var(--ink); }
 .separator-dot { padding: 0 4px; }
 .mini-progress { width: 67px; height: 4px; overflow: hidden; border-radius: 3px; background: #efedf4; }
 .mini-progress i { height: 100%; display: block; border-radius: inherit; background: #9789e3; transition: width .25s; }
-.deadline-list { min-height: 128px; }
 .deadline-item { display: flex; align-items: center; gap: 9px; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .deadline-icon { width: 28px; height: 28px; display: grid; flex: 0 0 auto; place-items: center; color: #8174c8; background: var(--lavender-soft); border-radius: 8px; }
 .deadline-2 { color: #6490a5; background: var(--blue-soft); }
