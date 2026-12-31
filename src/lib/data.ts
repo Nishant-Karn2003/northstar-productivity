@@ -128,42 +128,6 @@ export const emptyWorkspace = (): WorkspaceData => ({
   theme: "light",
 });
 
-export const demoWorkspace = (): WorkspaceData => {
-  const today = todayISO();
-  return {
-    name: "",
-    theme: "light",
-    tasks: [
-      { id: uid(), title: "Plan the week with intention", description: "Choose the three things that matter most.", date: today, dueDate: today, priority: "High", category: "Personal", done: true, order: 0 },
-      { id: uid(), title: "Make progress on the portfolio", description: "A little progress adds up.", date: today, dueDate: today, priority: "High", category: "Career", done: false, order: 1 },
-      { id: uid(), title: "Take a mindful movement break", description: "", date: today, dueDate: today, priority: "Medium", category: "Wellness", done: false, order: 2 },
-      { id: uid(), title: "Read for twenty minutes", description: "", date: shiftDate(today, 1), dueDate: shiftDate(today, 1), priority: "Low", category: "Growth", done: false, order: 0 },
-    ],
-    plans: [
-      {
-        id: uid(),
-        title: "A more intentional month",
-        startDate: shiftDate(today, -7),
-        endDate: shiftDate(today, 23),
-        objective: "Create a steady rhythm that leaves room for what matters.",
-        notes: "Small steps, consistently.",
-        archived: false,
-        goals: [
-          { id: uid(), title: "Finish the first portfolio draft", dueDate: shiftDate(today, 8), done: true },
-          { id: uid(), title: "Build a weekly movement routine", dueDate: shiftDate(today, 15), done: false },
-          { id: uid(), title: "Make space for a Sunday reset", dueDate: shiftDate(today, 22), done: false },
-        ],
-      },
-    ],
-    visions: [
-      { id: uid(), title: "A career that feels like mine", image: "https://images.unsplash.com/photo-1497366754035-f200968a6e72?auto=format&fit=crop&w=900&q=85", description: "Create meaningful work, with room to do my best thinking.", category: "Career", targetDate: shiftDate(today, 180), affirmation: "I am building a career that reflects who I am.", status: "In progress", pinned: true },
-      { id: uid(), title: "Feel strong and energized", image: "https://images.unsplash.com/photo-1518611012118-696072aa579a?auto=format&fit=crop&w=900&q=85", description: "Move consistently and celebrate how capable my body is.", category: "Fitness", targetDate: shiftDate(today, 120), affirmation: "I show up for myself, one day at a time.", status: "In progress", pinned: false },
-      { id: uid(), title: "Explore somewhere new", image: "https://images.unsplash.com/photo-1476514525535-07fb3b4ae5f1?auto=format&fit=crop&w=900&q=85", description: "Collect new views, good food, and stories to bring home.", category: "Travel", targetDate: shiftDate(today, 240), affirmation: "There is always more of the world waiting for me.", status: "Not started", pinned: false },
-    ],
-    documents: [],
-  };
-};
-
 export const progressFor = (goals: PlanGoal[]) =>
   goals.length ? Math.round((goals.filter((goal) => goal.done).length / goals.length) * 100) : 0;
 

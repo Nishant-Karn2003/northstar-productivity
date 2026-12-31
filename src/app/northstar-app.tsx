@@ -10,7 +10,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import Image from "next/image";
 import {
-  demoWorkspace, emptyWorkspace, formatDate, isPriority, progressFor, quotes, shiftDate, todayISO,
+  emptyWorkspace, formatDate, isPriority, progressFor, quotes, shiftDate, todayISO,
   isWorkspaceData, uid, type DocumentRecord, type Plan, type PlanGoal, type Priority, type Task, type VisionCard,
   type VisionStatus, type WorkspaceData,
 } from "@/lib/data";
@@ -66,12 +66,12 @@ const loadInitialWorkspace = () => {
   if (typeof window === "undefined") return { workspace: emptyWorkspace(), corrupted: false };
   try {
     const saved = window.localStorage.getItem("northstar.workspace.v1");
-    if (!saved) return { workspace: demoWorkspace(), corrupted: false };
+    if (!saved) return { workspace: emptyWorkspace(), corrupted: false };
     const parsed: unknown = JSON.parse(saved);
     if (!isWorkspaceData(parsed)) throw new Error("Invalid saved workspace structure.");
     return { workspace: { ...parsed, documents: parsed.documents ?? [] }, corrupted: false };
   } catch {
-    return { workspace: demoWorkspace(), corrupted: true };
+    return { workspace: emptyWorkspace(), corrupted: true };
   }
 };
 
@@ -125,7 +125,7 @@ export default function Home() {
     if (storedTheme === "dark") document.documentElement.dataset.theme = "dark";
     else document.documentElement.dataset.theme = "light";
     const timer = window.setTimeout(() => {
-      if (initialWorkspace.corrupted) announce("Saved workspace data could not be read. A fresh demo workspace is ready.");
+      if (initialWorkspace.corrupted) announce("Saved workspace data could not be read. A fresh, empty workspace is ready.");
       const standalone = window.matchMedia("(display-mode: standalone)").matches ||
         ("standalone" in navigator && Boolean((navigator as Navigator & { standalone?: boolean }).standalone));
       setIsInstalled(standalone);
@@ -291,7 +291,7 @@ export default function Home() {
             })),
           });
         } else if (previousAccount && previousAccount !== data.session.user.id) {
-          setWorkspace(demoWorkspace());
+          setWorkspace(emptyWorkspace());
         }
         window.localStorage.setItem("northstar.account.id", data.session.user.id);
         setSyncMessage("Synced to your account");
@@ -307,7 +307,7 @@ export default function Home() {
       if (active && session) {
         const previousAccount = window.localStorage.getItem("northstar.account.id");
         if (previousAccount && previousAccount !== session.user.id) {
-          setWorkspace(demoWorkspace());
+          setWorkspace(emptyWorkspace());
           setCloudInitialized(false);
         }
         setUserEmail(session.user.email ?? "");
