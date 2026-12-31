@@ -37,7 +37,7 @@ npm run build
    NEXT_PUBLIC_SUPABASE_ANON_KEY=your-publishable-or-anon-key
    ```
 
-3. Apply the migration in `supabase/migrations/20261231000000_northstar_schema.sql` from the Supabase SQL Editor, or from the Supabase CLI:
+3. Apply the SQL migrations in `supabase/migrations/` in order from the Supabase SQL Editor, or from the Supabase CLI:
 
    ```bash
    supabase login
@@ -80,5 +80,5 @@ Sign in to the same Supabase account on each device to sync account data. In loc
 - Custom date-range plans with progress, milestones, deadlines, archive controls, and status filters.
 - Automatic 9:00 AM local-time alarms on plan end dates, with a catch-up reminder after reopening the app.
 - Vision cards with categories, target dates, affirmations, status, pinning, public image URLs, and image uploads.
-- A private document library for PDF, Office, text, CSV, and Markdown files, with search, download, and delete controls.
+- A private document library for PDF, Office, text, CSV, and Markdown files, with name search, editable priorities, priority sorting, download, and delete controls.
 - Calendar overview, light/dark theme, JSON backup import/export, and mobile bottom navigation.

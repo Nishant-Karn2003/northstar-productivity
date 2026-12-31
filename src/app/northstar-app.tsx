@@ -10,7 +10,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import Image from "next/image";
 import {
-  demoWorkspace, emptyWorkspace, formatDate, progressFor, quotes, shiftDate, todayISO,
+  demoWorkspace, emptyWorkspace, formatDate, isPriority, progressFor, quotes, shiftDate, todayISO,
   isWorkspaceData, uid, type DocumentRecord, type Plan, type PlanGoal, type Priority, type Task, type VisionCard,
   type VisionStatus, type WorkspaceData,
 } from "@/lib/data";
@@ -61,6 +61,7 @@ const timelineProgress = (plan: Plan) => {
   const current = new Date(`${todayISO()}T12:00:00`).getTime();
   return Math.min(98, Math.max(2, ((current - start) / (end - start)) * 100));
 };
+const priorityRank: Record<Priority, number> = { High: 0, Medium: 1, Low: 2 };
 const loadInitialWorkspace = () => {
   if (typeof window === "undefined") return { workspace: emptyWorkspace(), corrupted: false };
   try {
@@ -92,8 +93,10 @@ export default function Home() {
   const [userEmail, setUserEmail] = useState("");
   const [documentTitle, setDocumentTitle] = useState("");
   const [documentCategory, setDocumentCategory] = useState("Personal");
+  const [documentPriority, setDocumentPriority] = useState<Priority>("Medium");
   const [documentNotes, setDocumentNotes] = useState("");
   const [documentSearch, setDocumentSearch] = useState("");
+  const [documentPrioritySort, setDocumentPrioritySort] = useState<"High to low" | "Low to high">("High to low");
   const [documentUploadBusy, setDocumentUploadBusy] = useState(false);
   const [documentFile, setDocumentFile] = useState<File | null>(null);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
@@ -281,6 +284,7 @@ export default function Home() {
             })),
             documents: (documents.data ?? []).map((document) => ({
               id: document.id, title: document.title, fileName: document.file_name,
+              priority: isPriority(document.priority) ? document.priority : "Medium",
               category: document.category ?? "Personal", notes: document.notes ?? "",
               size: document.file_size, mimeType: document.mime_type,
               uploadedAt: document.uploaded_at, storageKey: `storage:${document.storage_key}`,
@@ -367,7 +371,7 @@ export default function Home() {
         await toRows("personal_documents", workspace.documents, (document) => ({
           id: document.id, user_id: user.id, title: document.title, file_name: document.fileName,
           category: document.category || null, notes: document.notes || null, file_size: document.size,
-          mime_type: document.mimeType, uploaded_at: document.uploadedAt,
+          mime_type: document.mimeType, priority: document.priority ?? "Medium", uploaded_at: document.uploadedAt,
           storage_key: document.storageKey.replace(/^storage:/, ""),
         }));
         if (!cancelled) setSyncMessage("Synced to your account");
@@ -423,6 +427,7 @@ export default function Home() {
       id,
       title: documentTitle.trim() || file.name.replace(/\.[^.]+$/, ""),
       fileName: file.name,
+      priority: documentPriority,
       category: documentCategory,
       notes: documentNotes.trim(),
       size: file.size,
@@ -447,6 +452,7 @@ export default function Home() {
       setWorkspace((current) => ({ ...current, documents: [document, ...current.documents] }));
       setDocumentFile(null);
       setDocumentTitle("");
+      setDocumentPriority("Medium");
       setDocumentNotes("");
       const input = window.document.getElementById("document-file-input");
       if (input instanceof HTMLInputElement) input.value = "";
@@ -510,6 +516,12 @@ export default function Home() {
       console.error("Could not delete Northstar document", error);
       announce(error instanceof Error ? error.message : "Could not delete this document.");
     }
+  };
+  const updateDocumentPriority = (id: string, priority: Priority) => {
+    setWorkspace((current) => ({
+      ...current,
+      documents: current.documents.map((document) => document.id === id ? { ...document, priority } : document),
+    }));
   };
 
   useEffect(() => {
@@ -833,6 +845,13 @@ export default function Home() {
     .filter((task) => categoryFilter === "All categories" || task.category === categoryFilter)
     .filter((task) => !search || `${task.title} ${task.description} ${task.category}`.toLowerCase().includes(search.toLowerCase()))
     .sort((a, b) => a.order - b.order);
+  const visibleDocuments = workspace.documents
+    .filter((document) => `${document.title} ${document.fileName}`.toLowerCase().includes(documentSearch.trim().toLowerCase()))
+    .sort((a, b) => {
+      const direction = documentPrioritySort === "High to low" ? 1 : -1;
+      const priorityDifference = priorityRank[a.priority ?? "Medium"] - priorityRank[b.priority ?? "Medium"];
+      return priorityDifference * direction || a.title.localeCompare(b.title);
+    });
   const taskCounts = workspace.tasks.filter((task) => task.date === selectedDate);
   const filteredPlans = workspace.plans
     .filter((plan) => {
@@ -1006,6 +1025,7 @@ export default function Home() {
                 <div className="document-fields">
                   <label className="form-field"><span>Display name</span><input value={documentTitle} onChange={(event) => setDocumentTitle(event.target.value)} placeholder={documentFile?.name.replace(/\.[^.]+$/, "") || "Optional name for this file"} maxLength={100} /></label>
                   <label className="form-field"><span>Category</span><select value={documentCategory} onChange={(event) => setDocumentCategory(event.target.value)}>{["Personal", "Work", "Education", "Finance", "Health", "Travel", "Other"].map((category) => <option key={category}>{category}</option>)}</select></label>
+                  <label className="form-field"><span>Priority</span><select value={documentPriority} onChange={(event) => { if (isPriority(event.target.value)) setDocumentPriority(event.target.value); }}><option>High</option><option>Medium</option><option>Low</option></select></label>
                   <label className="form-field document-notes-field"><span>Notes <small>Optional</small></span><input value={documentNotes} onChange={(event) => setDocumentNotes(event.target.value)} placeholder="What should you remember about this file?" maxLength={180} /></label>
                   <button type="submit" className="button button-primary document-submit" disabled={!documentFile || documentUploadBusy}>{documentUploadBusy ? "Saving…" : <><Upload size={15} /> Save document</>}</button>
                 </div>
@@ -1014,10 +1034,39 @@ export default function Home() {
               {!dbEnabled && <p className="document-local-note">Local-only mode: files stay in this browser’s private storage and are not uploaded to a server.</p>}
             </section>
             <section className="panel document-list-panel">
-              <div className="document-list-heading"><div><p className="eyebrow">YOUR LIBRARY</p><h3>Saved documents <span>{workspace.documents.length}</span></h3></div><label className="document-search"><Search size={15} /><input value={documentSearch} onChange={(event) => setDocumentSearch(event.target.value)} placeholder="Search files…" aria-label="Search documents" />{documentSearch && <button className="icon-button" onClick={() => setDocumentSearch("")} type="button" aria-label="Clear search"><X size={13} /></button>}</label></div>
-              {workspace.documents.filter((item) => `${item.title} ${item.fileName} ${item.category} ${item.notes}`.toLowerCase().includes(documentSearch.toLowerCase())).length
-                ? <div className="document-list">{workspace.documents.filter((item) => `${item.title} ${item.fileName} ${item.category} ${item.notes}`.toLowerCase().includes(documentSearch.toLowerCase())).map((item) => <article className="document-row" key={item.id}><div className="document-type-icon"><FileText size={18} /></div><div className="document-copy"><div className="document-title-line"><strong>{item.title}</strong><span className="category-chip">{item.category}</span></div><span className="document-filename">{item.fileName}{item.notes ? ` · ${item.notes}` : ""}</span><small>{fileSizeLabel(item.size)} · Added {formatDate(item.uploadedAt.slice(0, 10), { month: "short", day: "numeric", year: "numeric" })} · {item.storageKey.startsWith("storage:") ? "Private cloud" : "This device"}</small></div><div className="document-actions"><button className="button button-outline" onClick={() => void downloadDocument(item)}><Download size={14} /> Download</button><button className="icon-button delete-action" onClick={() => void deleteDocument(item)} aria-label={`Delete ${item.fileName}`}><Trash2 size={15} /></button></div></article>)}</div>
-                : <EmptyState icon={<FileText size={23} />} title={documentSearch ? "No matching documents" : "Your file cabinet is ready"} detail={documentSearch ? "Try another search." : "Upload a file above to keep it close at hand."} />}
+              <div className="document-list-heading">
+                <div><p className="eyebrow">YOUR LIBRARY</p><h3>Saved documents <span>{visibleDocuments.length}</span></h3></div>
+                <div className="document-list-controls">
+                  <label className="document-search"><Search size={15} /><input value={documentSearch} onChange={(event) => setDocumentSearch(event.target.value)} placeholder="Search by document name…" aria-label="Search documents by name" />{documentSearch && <button className="icon-button" onClick={() => setDocumentSearch("")} type="button" aria-label="Clear search"><X size={13} /></button>}</label>
+                  <label className="document-sort"><Filter size={14} /><select value={documentPrioritySort} onChange={(event) => { if (event.target.value === "High to low" || event.target.value === "Low to high") setDocumentPrioritySort(event.target.value); }} aria-label="Sort documents by priority"><option>High to low</option><option>Low to high</option></select></label>
+                </div>
+              </div>
+              {visibleDocuments.length
+                ? <div className="document-list">{visibleDocuments.map((item) => {
+                  const priority = item.priority ?? "Medium";
+                  return <article className="document-row" key={item.id}>
+                    <div className="document-type-icon"><FileText size={18} /></div>
+                    <div className="document-copy">
+                      <div className="document-title-line">
+                        <strong>{item.title}</strong>
+                        <span className="category-chip">{item.category}</span>
+                        <label className="document-priority-editor">
+                          <span className="visually-hidden">Priority for {item.title}</span>
+                          <select className={cn("document-priority-select", `priority-${priority.toLowerCase()}`)} value={priority} onChange={(event) => { if (isPriority(event.target.value)) updateDocumentPriority(item.id, event.target.value); }} aria-label={`Set priority for ${item.title}`}>
+                            <option>High</option><option>Medium</option><option>Low</option>
+                          </select>
+                        </label>
+                      </div>
+                      <span className="document-filename">{item.fileName}{item.notes ? ` · ${item.notes}` : ""}</span>
+                      <small>{fileSizeLabel(item.size)} · Added {formatDate(item.uploadedAt.slice(0, 10), { month: "short", day: "numeric", year: "numeric" })} · {item.storageKey.startsWith("storage:") ? "Private cloud" : "This device"}</small>
+                    </div>
+                    <div className="document-actions">
+                      <button className="button button-outline" onClick={() => void downloadDocument(item)}><Download size={14} /> Download</button>
+                      <button className="icon-button delete-action" onClick={() => void deleteDocument(item)} aria-label={`Delete ${item.fileName}`}><Trash2 size={15} /></button>
+                    </div>
+                  </article>;
+                })}</div>
+                : <EmptyState icon={<FileText size={23} />} title={documentSearch ? "No matching documents" : "Your file cabinet is ready"} detail={documentSearch ? "Try another document name." : "Upload a file above to keep it close at hand."} />}
             </section>
           </section>}
 

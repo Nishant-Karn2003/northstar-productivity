@@ -47,6 +47,7 @@ export type DocumentRecord = {
   id: string;
   title: string;
   fileName: string;
+  priority?: Priority;
   category: string;
   notes: string;
   size: number;
@@ -54,6 +55,9 @@ export type DocumentRecord = {
   uploadedAt: string;
   storageKey: string;
 };
+
+export const isPriority = (value: unknown): value is Priority =>
+  value === "High" || value === "Medium" || value === "Low";
 
 export type WorkspaceData = {
   tasks: Task[];
@@ -92,7 +96,7 @@ export const isWorkspaceData = (value: unknown): value is WorkspaceData => {
     typeof document.fileName === "string" && typeof document.category === "string" &&
     typeof document.notes === "string" && typeof document.size === "number" &&
     typeof document.mimeType === "string" && typeof document.uploadedAt === "string" &&
-    typeof document.storageKey === "string"));
+    typeof document.storageKey === "string" && (document.priority === undefined || isPriority(document.priority))));
   return tasksValid && plansValid && visionsValid && documentsValid && typeof value.name === "string" &&
     (value.theme === "light" || value.theme === "dark");
 };
