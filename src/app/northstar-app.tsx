@@ -119,12 +119,9 @@ export default function Home() {
   const [isIOS, setIsIOS] = useState(false);
   const [authMessage, setAuthMessage] = useState("");
   const [authMessageIsError, setAuthMessageIsError] = useState(false);
-  const [authMode, setAuthMode] = useState<"email" | "phone">("phone");
   const [authIntent, setAuthIntent] = useState<"signup" | "signin">("signup");
   const [keepSignedIn, setKeepSignedIn] = useState(() =>
     typeof window === "undefined" || window.localStorage.getItem(authPersistenceKey) !== "false");
-  const [phoneForOtp, setPhoneForOtp] = useState("");
-  const [phoneOtpRequested, setPhoneOtpRequested] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
   const [authInitialized, setAuthInitialized] = useState(!isSupabaseConfigured());
   const [authPromptDismissed, setAuthPromptDismissed] = useState(() =>
@@ -268,7 +265,7 @@ export default function Home() {
     supabase.auth.getSession().then(async ({ data, error }) => {
       if (error) throw error;
       if (!active || !data.session) return;
-      setAccountIdentifier(data.session.user.email ?? data.session.user.phone ?? "");
+      setAccountIdentifier(data.session.user.email ?? "");
       setSyncMessage("Loading your workspace…");
       try {
         const [profile, tasks, plans, goals, visions, documents] = await Promise.all([
@@ -350,7 +347,7 @@ export default function Home() {
           setWorkspace(emptyWorkspace());
           setCloudInitialized(false);
         }
-        setAccountIdentifier(session.user.email ?? session.user.phone ?? "");
+        setAccountIdentifier(session.user.email ?? "");
         window.localStorage.removeItem("northstar.auth-prompt-dismissed.v1");
       } else if (active) {
         setAccountIdentifier("");
@@ -796,11 +793,14 @@ export default function Home() {
     setAuthMessageIsError(false);
     try {
       window.localStorage.setItem(authPersistenceKey, String(keepSignedIn));
+      const emailRedirectUrl = new URL(window.location.href);
+      emailRedirectUrl.search = "";
+      emailRedirectUrl.hash = "";
       const { error } = await supabase.auth.signInWithOtp({
         email,
         options: {
           shouldCreateUser: authIntent === "signup",
-          emailRedirectTo: window.location.origin,
+          emailRedirectTo: emailRedirectUrl.toString(),
         },
       });
       if (error) {
@@ -816,85 +816,8 @@ export default function Home() {
       setAuthBusy(false);
     }
   };
-  const requestPhoneOtp = async (phone: string, shouldCreateUser = authIntent === "signup") => {
-    if (!supabase) return;
-    setAuthBusy(true);
-    setAuthMessage("");
-    setAuthMessageIsError(false);
-    try {
-      window.localStorage.setItem(authPersistenceKey, String(keepSignedIn));
-      const { error } = await supabase.auth.signInWithOtp({ phone, options: { shouldCreateUser } });
-      if (error) {
-        const message = /unsupported phone provider/i.test(error.message)
-          ? "Phone OTP isn't configured yet. Set up an SMS provider in Supabase, or choose Email link for now."
-          : error.message;
-        setAuthMessage(message);
-        setAuthMessageIsError(true);
-      } else {
-        setPhoneForOtp(phone);
-        setPhoneOtpRequested(true);
-        setAuthMessage(`A verification code was sent to ${phone}.`);
-      }
-    } catch (error) {
-      setAuthMessage(error instanceof Error ? error.message : "Could not send the verification code.");
-      setAuthMessageIsError(true);
-    } finally {
-      setAuthBusy(false);
-    }
-  };
-  const sendPhoneOtp = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const phone = String(new FormData(event.currentTarget).get("phone") ?? "").trim().replace(/[\s()-]/g, "");
-    if (!/^\+[1-9]\d{7,14}$/.test(phone)) {
-      setAuthMessage("Enter a valid phone number with its + country code, such as +14155552671.");
-      setAuthMessageIsError(true);
-      return;
-    }
-    setPhoneOtpRequested(false);
-    void requestPhoneOtp(phone);
-  };
-  const verifyPhoneOtp = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!supabase || !phoneForOtp) return;
-    const token = String(new FormData(event.currentTarget).get("token") ?? "").trim();
-    if (!/^\d{6}$/.test(token)) {
-      setAuthMessage("Enter the 6-digit code from your text message.");
-      setAuthMessageIsError(true);
-      return;
-    }
-    setAuthBusy(true);
-    setAuthMessage("");
-    setAuthMessageIsError(false);
-    try {
-      const { data, error } = await supabase.auth.verifyOtp({ phone: phoneForOtp, token, type: "sms" });
-      if (error) {
-        setAuthMessage(error.message);
-        setAuthMessageIsError(true);
-      } else {
-        setAccountIdentifier(data.user?.email ?? data.user?.phone ?? phoneForOtp);
-        setPhoneOtpRequested(false);
-        setPhoneForOtp("");
-        setAuthMessage("Phone verified. Your workspace is syncing.");
-        window.localStorage.removeItem("northstar.auth-prompt-dismissed.v1");
-      }
-    } catch (error) {
-      setAuthMessage(error instanceof Error ? error.message : "Could not verify the code.");
-      setAuthMessageIsError(true);
-    } finally {
-      setAuthBusy(false);
-    }
-  };
-  const changeAuthMethod = (mode: "email" | "phone") => {
-    setAuthMode(mode);
-    setPhoneOtpRequested(false);
-    setPhoneForOtp("");
-    setAuthMessage("");
-    setAuthMessageIsError(false);
-  };
   const changeAuthIntent = (intent: "signup" | "signin") => {
     setAuthIntent(intent);
-    setPhoneOtpRequested(false);
-    setPhoneForOtp("");
     setAuthMessage("");
     setAuthMessageIsError(false);
   };
@@ -915,8 +838,6 @@ export default function Home() {
     }
     setAccountIdentifier("");
     setSyncMessage("");
-    setPhoneOtpRequested(false);
-    setPhoneForOtp("");
     setAuthMessage("");
     window.localStorage.removeItem("northstar.auth-prompt-dismissed.v1");
     setAuthPromptDismissed(false);
@@ -1031,33 +952,11 @@ export default function Home() {
       <button type="button" className={cn("auth-method", authIntent === "signup" && "auth-method-active")} aria-pressed={authIntent === "signup"} disabled={authBusy} onClick={() => changeAuthIntent("signup")}>Create account</button>
       <button type="button" className={cn("auth-method", authIntent === "signin" && "auth-method-active")} aria-pressed={authIntent === "signin"} disabled={authBusy} onClick={() => changeAuthIntent("signin")}>Sign in</button>
     </div>
-    <div className="auth-methods" role="group" aria-label="Choose a verification method">
-      <button type="button" className={cn("auth-method", authMode === "phone" && "auth-method-active")} aria-pressed={authMode === "phone"} disabled={authBusy} onClick={() => changeAuthMethod("phone")}>Phone OTP</button>
-      <button type="button" className={cn("auth-method", authMode === "email" && "auth-method-active")} aria-pressed={authMode === "email"} disabled={authBusy} onClick={() => changeAuthMethod("email")}>Email link</button>
-    </div>
-    {authMode === "email"
-      ? <form className="signin-form" onSubmit={signIn}>
-        <input name="email" type="email" autoComplete="email" placeholder="you@example.com" required aria-label="Email address" />
-        <button className="button button-primary" type="submit" disabled={authBusy}>{authBusy ? "Sending…" : <>Send {authIntent === "signup" ? "account" : "sign-in"} link <ArrowRight size={15} /></>}</button>
-        {authMessage && <p className={cn("form-hint", authMessageIsError && "form-hint-error")} role={authMessageIsError ? "alert" : "status"}>{authMessage}</p>}
-      </form>
-      : phoneOtpRequested
-        ? <form className="signin-form" onSubmit={verifyPhoneOtp}>
-          <p className="auth-form-note">Enter the 6-digit code sent to {phoneForOtp}.</p>
-          <input className="auth-otp-input" name="token" type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} placeholder="123456" required aria-label="6-digit verification code" />
-          <button className="button button-primary" type="submit" disabled={authBusy}>{authBusy ? "Verifying…" : "Verify code"}</button>
-          <div className="auth-action-group">
-            <button className="button button-outline" type="button" disabled={authBusy} onClick={() => void requestPhoneOtp(phoneForOtp)}>Resend code</button>
-            <button className="button button-outline" type="button" disabled={authBusy} onClick={() => { setPhoneOtpRequested(false); setPhoneForOtp(""); setAuthMessage(""); setAuthMessageIsError(false); }}>Change number</button>
-          </div>
-          {authMessage && <p className={cn("form-hint", authMessageIsError && "form-hint-error")} role={authMessageIsError ? "alert" : "status"}>{authMessage}</p>}
-        </form>
-        : <form className="signin-form" onSubmit={sendPhoneOtp}>
-          <input name="phone" type="tel" autoComplete="tel" placeholder="+14155552671" required aria-label="Phone number with country code" />
-          <button className="button button-primary" type="submit" disabled={authBusy}>{authBusy ? "Sending code…" : <>Send OTP <ArrowRight size={15} /></>}</button>
-          <p className="auth-form-note">Use your number with + and its country calling code. The same number syncs your account across devices.</p>
-          {authMessage && <p className={cn("form-hint", authMessageIsError && "form-hint-error")} role={authMessageIsError ? "alert" : "status"}>{authMessage}</p>}
-        </form>}
+    <form className="signin-form" onSubmit={signIn}>
+      <input name="email" type="email" autoComplete="email" placeholder="you@example.com" required aria-label="Email address" />
+      <button className="button button-primary" type="submit" disabled={authBusy}>{authBusy ? "Sending…" : <>Send {authIntent === "signup" ? "account" : "sign-in"} link <ArrowRight size={15} /></>}</button>
+      {authMessage && <p className={cn("form-hint", authMessageIsError && "form-hint-error")} role={authMessageIsError ? "alert" : "status"}>{authMessage}</p>}
+    </form>
     <label className="auth-remember">
       <input type="checkbox" checked={keepSignedIn} onChange={(event) => changeKeepSignedIn(event.target.checked)} />
       <span><strong>Keep me signed in</strong><small>Stay signed in on this device until you log out.</small></span>
@@ -1300,7 +1199,7 @@ export default function Home() {
           <div className="brand-mark"><Sparkles size={18} /></div>
           <p className="eyebrow">WELCOME TO NORTHSTAR</p>
           <h1 id="auth-prompt-title">{authIntent === "signup" ? "Create your account" : "Welcome back"}</h1>
-          <p className="auth-prompt-copy">Use your phone number to save your plans and keep them in sync across your devices.</p>
+          <p className="auth-prompt-copy">Use your email address to save your plans and keep them in sync across your devices.</p>
           {accountAccessForm}
           <button className="auth-continue-button" type="button" onClick={continueWithoutAccount}>Continue without an account</button>
         </section>
