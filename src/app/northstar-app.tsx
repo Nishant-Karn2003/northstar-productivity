@@ -62,6 +62,14 @@ const timelineProgress = (plan: Plan) => {
   return Math.min(98, Math.max(2, ((current - start) / (end - start)) * 100));
 };
 const priorityRank: Record<Priority, number> = { High: 0, Medium: 1, Low: 2 };
+const isLegacyReadSample = (task: Task) =>
+  task.title === "Read for twenty minutes" &&
+  task.description === "" &&
+  task.date === task.dueDate &&
+  task.priority === "Low" &&
+  task.category === "Growth" &&
+  task.order === 0;
+
 const loadInitialWorkspace = () => {
   if (typeof window === "undefined") return { workspace: emptyWorkspace(), corrupted: false };
   try {
@@ -69,7 +77,14 @@ const loadInitialWorkspace = () => {
     if (!saved) return { workspace: emptyWorkspace(), corrupted: false };
     const parsed: unknown = JSON.parse(saved);
     if (!isWorkspaceData(parsed)) throw new Error("Invalid saved workspace structure.");
-    return { workspace: { ...parsed, documents: parsed.documents ?? [] }, corrupted: false };
+    return {
+      workspace: {
+        ...parsed,
+        tasks: parsed.tasks.filter((task) => !isLegacyReadSample(task)),
+        documents: parsed.documents ?? [],
+      },
+      corrupted: false,
+    };
   } catch {
     return { workspace: emptyWorkspace(), corrupted: true };
   }
@@ -258,6 +273,17 @@ export default function Home() {
         const hasCloudData = Boolean(tasks.data?.length || plans.data?.length || visions.data?.length || documents.data?.length || profile.data);
         const previousAccount = window.localStorage.getItem("northstar.account.id");
         if (hasCloudData) {
+          const accountTasks: Task[] = (tasks.data ?? []).map((task) => ({
+            id: task.id, title: task.title, description: task.description ?? "", date: task.task_date,
+            dueDate: task.due_date ?? "", priority: task.priority, category: task.category ?? "",
+            done: task.done, order: task.sort_order ?? 0,
+          }));
+          const legacyTaskIds = accountTasks.filter(isLegacyReadSample).map((task) => task.id);
+          if (legacyTaskIds.length) {
+            const { error: deleteError } = await supabase.from("daily_tasks").delete()
+              .eq("user_id", data.session.user.id).in("id", legacyTaskIds);
+            if (deleteError) throw deleteError;
+          }
           const goalsByPlan = new Map<string, PlanGoal[]>();
           for (const goal of goals.data ?? []) {
             const list = goalsByPlan.get(goal.plan_id) ?? [];
@@ -267,11 +293,7 @@ export default function Home() {
           setWorkspace({
             name: profile.data?.display_name ?? "",
             theme: profile.data?.theme === "dark" ? "dark" : "light",
-            tasks: (tasks.data ?? []).map((task) => ({
-              id: task.id, title: task.title, description: task.description ?? "", date: task.task_date,
-              dueDate: task.due_date ?? "", priority: task.priority, category: task.category ?? "",
-              done: task.done, order: task.sort_order ?? 0,
-            })),
+            tasks: accountTasks.filter((task) => !isLegacyReadSample(task)),
             plans: (plans.data ?? []).map((plan) => ({
               id: plan.id, title: plan.title, startDate: plan.start_date, endDate: plan.end_date,
               objective: plan.objective ?? "", notes: plan.notes ?? "", archived: plan.archived,
