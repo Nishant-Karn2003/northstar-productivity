@@ -20,11 +20,32 @@ const perform = async <T>(
   const database = await openDatabase();
   return new Promise<T>((resolve, reject) => {
     const transaction = database.transaction(STORE_NAME, mode);
-    const request = action(transaction.objectStore(STORE_NAME));
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error("Could not update local document storage."));
-    transaction.onabort = () => reject(transaction.error ?? new Error("Local document storage transaction failed."));
-    transaction.oncomplete = () => database.close();
+    let result: T;
+    let settled = false;
+    const fail = (error: Error) => {
+      if (settled) return;
+      settled = true;
+      database.close();
+      reject(error);
+    };
+    try {
+      const request = action(transaction.objectStore(STORE_NAME));
+      request.onsuccess = () => {
+        result = request.result;
+      };
+      request.onerror = () => fail(request.error ?? new Error("Could not update local document storage."));
+    } catch (error) {
+      fail(error instanceof Error ? error : new Error("Could not update local document storage."));
+      return;
+    }
+    transaction.onabort = () => fail(transaction.error ?? new Error("Local document storage transaction failed."));
+    transaction.onerror = () => fail(transaction.error ?? new Error("Local document storage transaction failed."));
+    transaction.oncomplete = () => {
+      if (settled) return;
+      settled = true;
+      database.close();
+      resolve(result);
+    };
   });
 };
 

@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import Image from "next/image";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   emptyWorkspace, formatDate, isPriority, progressFor, quotes, shiftDate, todayISO,
   isWorkspaceData, uid, type DocumentRecord, type Plan, type PlanGoal, type Priority, type Task, type VisionCard,
@@ -70,6 +71,43 @@ const isLegacyReadSample = (task: Task) =>
   task.category === "Growth" &&
   task.order === 0;
 
+const uploadDocumentToAccount = async (
+  supabase: SupabaseClient,
+  userId: string,
+  document: DocumentRecord,
+  file: Blob,
+) => {
+  const path = `${userId}/${document.id}-${document.fileName.replace(/[^a-zA-Z0-9._-]/g, "-")}`;
+  const { error: uploadError } = await supabase.storage.from("personal-documents").upload(path, file, {
+    contentType: document.mimeType,
+    upsert: false,
+  });
+  if (uploadError) throw uploadError;
+
+  const { error: recordError } = await supabase.from("personal_documents").insert({
+    id: document.id,
+    user_id: userId,
+    title: document.title,
+    file_name: document.fileName,
+    category: document.category || "Personal",
+    notes: document.notes,
+    file_size: document.size,
+    mime_type: document.mimeType,
+    priority: document.priority ?? "Medium",
+    uploaded_at: document.uploadedAt,
+    storage_key: path,
+  });
+  if (recordError) {
+    const { error: cleanupError } = await supabase.storage.from("personal-documents").remove([path]);
+    if (cleanupError) {
+      console.error("Could not remove a document after its account record failed to save", cleanupError);
+      throw new Error(`Could not save document details: ${recordError.message}. The uploaded file could not be cleaned up: ${cleanupError.message}`);
+    }
+    throw recordError;
+  }
+  return path;
+};
+
 const loadInitialWorkspace = () => {
   if (typeof window === "undefined") return { workspace: emptyWorkspace(), corrupted: false };
   try {
@@ -106,6 +144,7 @@ export default function Home() {
   const [mobileMenu, setMobileMenu] = useState(false);
   const [ready, setReady] = useState(false);
   const [accountIdentifier, setAccountIdentifier] = useState("");
+  const [accountUserId, setAccountUserId] = useState("");
   const [documentTitle, setDocumentTitle] = useState("");
   const [documentCategory, setDocumentCategory] = useState("Personal");
   const [documentPriority, setDocumentPriority] = useState<Priority>("Medium");
@@ -136,6 +175,7 @@ export default function Home() {
   const [planAlarmNotices, setPlanAlarmNotices] = useState<Plan[]>([]);
   const processedPlanAlarmsRef = useRef(new Set<string>());
   const alarmStorageWarningRef = useRef(false);
+  const documentSyncInFlightRef = useRef(new Set<string>());
   const importRef = useRef<HTMLInputElement>(null);
   const dbEnabled = isSupabaseConfigured();
   const supabase = useMemo(() => getSupabase(), []);
@@ -266,74 +306,14 @@ export default function Home() {
     let active = true;
     supabase.auth.getSession().then(async ({ data, error }) => {
       if (error) throw error;
-      if (!active || !data.session) return;
-      setAccountIdentifier(data.session.user.email ?? "");
-      setSyncMessage("Loading your workspace…");
-      try {
-        const [profile, tasks, plans, goals, visions, documents] = await Promise.all([
-          supabase.from("user_profiles").select("display_name, theme").eq("user_id", data.session.user.id).maybeSingle(),
-          supabase.from("daily_tasks").select("*").eq("user_id", data.session.user.id),
-          supabase.from("planning_periods").select("*").eq("user_id", data.session.user.id),
-          supabase.from("planning_goals").select("*").eq("user_id", data.session.user.id),
-          supabase.from("vision_cards").select("*").eq("user_id", data.session.user.id),
-          supabase.from("personal_documents").select("*").eq("user_id", data.session.user.id),
-        ]);
-        const error = profile.error ?? tasks.error ?? plans.error ?? goals.error ?? visions.error ?? documents.error;
-        if (error) throw error;
-        if (!active) return;
-        const hasCloudData = Boolean(tasks.data?.length || plans.data?.length || visions.data?.length || documents.data?.length || profile.data);
-        const previousAccount = window.localStorage.getItem("northstar.account.id");
-        if (hasCloudData) {
-          const accountTasks: Task[] = (tasks.data ?? []).map((task) => ({
-            id: task.id, title: task.title, description: task.description ?? "", date: task.task_date,
-            dueDate: task.due_date ?? "", priority: task.priority, category: task.category ?? "",
-            done: task.done, order: task.sort_order ?? 0,
-          }));
-          const legacyTaskIds = accountTasks.filter(isLegacyReadSample).map((task) => task.id);
-          if (legacyTaskIds.length) {
-            const { error: deleteError } = await supabase.from("daily_tasks").delete()
-              .eq("user_id", data.session.user.id).in("id", legacyTaskIds);
-            if (deleteError) throw deleteError;
-          }
-          const goalsByPlan = new Map<string, PlanGoal[]>();
-          for (const goal of goals.data ?? []) {
-            const list = goalsByPlan.get(goal.plan_id) ?? [];
-            list.push({ id: goal.id, title: goal.title, dueDate: goal.due_date ?? "", done: goal.done });
-            goalsByPlan.set(goal.plan_id, list);
-          }
-          setWorkspace({
-            name: profile.data?.display_name ?? "",
-            theme: profile.data?.theme === "dark" ? "dark" : "light",
-            tasks: accountTasks.filter((task) => !isLegacyReadSample(task)),
-            plans: (plans.data ?? []).map((plan) => ({
-              id: plan.id, title: plan.title, startDate: plan.start_date, endDate: plan.end_date,
-              objective: plan.objective ?? "", notes: plan.notes ?? "", archived: plan.archived,
-              goals: goalsByPlan.get(plan.id) ?? [],
-            })),
-            visions: (visions.data ?? []).map((card) => ({
-              id: card.id, title: card.title, image: card.image_url ?? "", description: card.description ?? "",
-              category: card.category, targetDate: card.target_date ?? "", affirmation: card.affirmation ?? "",
-              status: card.status, pinned: card.pinned,
-            })),
-            documents: (documents.data ?? []).map((document) => ({
-              id: document.id, title: document.title, fileName: document.file_name,
-              priority: isPriority(document.priority) ? document.priority : "Medium",
-              category: document.category ?? "Personal", notes: document.notes ?? "",
-              size: document.file_size, mimeType: document.mime_type,
-              uploadedAt: document.uploaded_at, storageKey: `storage:${document.storage_key}`,
-            })),
-          });
-        } else if (previousAccount && previousAccount !== data.session.user.id) {
-          setWorkspace(emptyWorkspace());
-        }
-        window.localStorage.setItem("northstar.account.id", data.session.user.id);
-        setSyncMessage("Synced to your account");
-        setCloudInitialized(true);
-      } catch (error) {
-        console.error("Could not load your Northstar workspace", error);
-        setSyncMessage("Sync unavailable — using this device");
-        setCloudInitialized(false);
-        announce("Could not load your account data. Your local workspace is unchanged.");
+      if (!active) return;
+      if (data.session) {
+        setAccountIdentifier(data.session.user.email ?? "");
+        setAccountUserId(data.session.user.id);
+        setSyncMessage("Loading your workspace…");
+      } else {
+        setAccountIdentifier("");
+        setAccountUserId("");
       }
     }).catch((error: unknown) => {
       console.error("Could not check the Northstar account session", error);
@@ -350,9 +330,12 @@ export default function Home() {
           setCloudInitialized(false);
         }
         setAccountIdentifier(session.user.email ?? "");
+        setAccountUserId(session.user.id);
+        if (!previousAccount || previousAccount !== session.user.id) setSyncMessage("Loading your workspace…");
         window.localStorage.removeItem("northstar.auth-prompt-dismissed.v1");
       } else if (active) {
         setAccountIdentifier("");
+        setAccountUserId("");
         setSyncMessage("");
         setCloudInitialized(false);
       }
@@ -362,6 +345,96 @@ export default function Home() {
       listener.subscription.unsubscribe();
     };
   }, [announce, supabase]);
+
+  useEffect(() => {
+    if (!supabase || !accountUserId) return;
+    let active = true;
+    const loadWorkspace = async () => {
+      try {
+        const [profile, tasks, plans, goals, visions, documents] = await Promise.all([
+          supabase.from("user_profiles").select("display_name, theme").eq("user_id", accountUserId).maybeSingle(),
+          supabase.from("daily_tasks").select("*").eq("user_id", accountUserId),
+          supabase.from("planning_periods").select("*").eq("user_id", accountUserId),
+          supabase.from("planning_goals").select("*").eq("user_id", accountUserId),
+          supabase.from("vision_cards").select("*").eq("user_id", accountUserId),
+          supabase.from("personal_documents").select("*").eq("user_id", accountUserId),
+        ]);
+        const error = profile.error ?? tasks.error ?? plans.error ?? goals.error ?? visions.error ?? documents.error;
+        if (error) throw error;
+        if (!active) return;
+
+        const hasCloudData = Boolean(tasks.data?.length || plans.data?.length || visions.data?.length || documents.data?.length || profile.data);
+        const previousAccount = window.localStorage.getItem("northstar.account.id");
+        if (hasCloudData) {
+          const accountTasks: Task[] = (tasks.data ?? []).map((task) => ({
+            id: task.id, title: task.title, description: task.description ?? "", date: task.task_date,
+            dueDate: task.due_date ?? "", priority: task.priority, category: task.category ?? "",
+            done: task.done, order: task.sort_order ?? 0,
+          }));
+          const legacyTaskIds = accountTasks.filter(isLegacyReadSample).map((task) => task.id);
+          if (legacyTaskIds.length) {
+            const { error: deleteError } = await supabase.from("daily_tasks").delete()
+              .eq("user_id", accountUserId).in("id", legacyTaskIds);
+            if (deleteError) throw deleteError;
+          }
+          const goalsByPlan = new Map<string, PlanGoal[]>();
+          for (const goal of goals.data ?? []) {
+            const list = goalsByPlan.get(goal.plan_id) ?? [];
+            list.push({ id: goal.id, title: goal.title, dueDate: goal.due_date ?? "", done: goal.done });
+            goalsByPlan.set(goal.plan_id, list);
+          }
+          const cloudDocuments: DocumentRecord[] = (documents.data ?? []).map((document) => ({
+            id: document.id, title: document.title, fileName: document.file_name,
+            priority: isPriority(document.priority) ? document.priority : "Medium",
+            category: document.category ?? "Personal", notes: document.notes ?? "",
+            size: document.file_size, mimeType: document.mime_type,
+            uploadedAt: document.uploaded_at, storageKey: `storage:${document.storage_key}`,
+          }));
+          const cloudDocumentIds = new Set(cloudDocuments.map((document) => document.id));
+          setWorkspace((current) => {
+            const localDocuments = previousAccount && previousAccount !== accountUserId
+              ? []
+              : current.documents.filter((document) => document.storageKey.startsWith("local:"));
+            return {
+              name: profile.data?.display_name ?? "",
+              theme: profile.data?.theme === "dark" ? "dark" : "light",
+              tasks: accountTasks.filter((task) => !isLegacyReadSample(task)),
+              plans: (plans.data ?? []).map((plan) => ({
+                id: plan.id, title: plan.title, startDate: plan.start_date, endDate: plan.end_date,
+                objective: plan.objective ?? "", notes: plan.notes ?? "", archived: plan.archived,
+                goals: goalsByPlan.get(plan.id) ?? [],
+              })),
+              visions: (visions.data ?? []).map((card) => ({
+                id: card.id, title: card.title, image: card.image_url ?? "", description: card.description ?? "",
+                category: card.category, targetDate: card.target_date ?? "", affirmation: card.affirmation ?? "",
+                status: card.status, pinned: card.pinned,
+              })),
+              documents: [
+                ...cloudDocuments,
+                ...localDocuments.filter((document) => !cloudDocumentIds.has(document.id)),
+              ],
+            };
+          });
+        } else if (previousAccount && previousAccount !== accountUserId) {
+          setWorkspace(emptyWorkspace());
+        }
+        window.localStorage.setItem("northstar.account.id", accountUserId);
+        setSyncMessage("Synced to your account");
+        setCloudInitialized(true);
+      } catch (error) {
+        console.error("Could not load your Northstar workspace", error);
+        if (active) {
+          setSyncMessage("Sync unavailable — using this device");
+          setCloudInitialized(false);
+          announce("Could not load your account data. Your local workspace is unchanged.");
+        }
+      }
+    };
+    void loadWorkspace();
+    return () => {
+      active = false;
+    };
+  }, [accountUserId, announce, supabase]);
 
   useEffect(() => {
     if (!supabase || !accountIdentifier || !ready || !cloudInitialized) return;
@@ -408,7 +481,7 @@ export default function Home() {
           description: card.description || null, category: card.category, target_date: card.targetDate || null,
           affirmation: card.affirmation || null, status: card.status, pinned: card.pinned,
         }));
-        await toRows("personal_documents", workspace.documents, (document) => ({
+        await toRows("personal_documents", workspace.documents.filter((document) => document.storageKey.startsWith("storage:")), (document) => ({
           id: document.id, user_id: user.id, title: document.title, file_name: document.fileName,
           category: document.category || null, notes: document.notes || null, file_size: document.size,
           mime_type: document.mimeType, priority: document.priority ?? "Medium", uploaded_at: document.uploadedAt,
@@ -429,6 +502,43 @@ export default function Home() {
       window.clearTimeout(timer);
     };
   }, [accountIdentifier, announce, cloudInitialized, ready, supabase, workspace]);
+
+  useEffect(() => {
+    if (!supabase || !accountUserId || !cloudInitialized) return;
+    let active = true;
+    const localDocuments = workspace.documents.filter((document) => document.storageKey.startsWith("local:"));
+    if (!localDocuments.length) return;
+    const syncLocalDocuments = async () => {
+      for (const document of localDocuments) {
+        if (!active || documentSyncInFlightRef.current.has(document.id)) continue;
+        documentSyncInFlightRef.current.add(document.id);
+        try {
+          const file = await getLocalDocument(document.storageKey.slice("local:".length));
+          if (!file) throw new Error(`The local file for ${document.fileName} is missing.`);
+          const path = await uploadDocumentToAccount(supabase, accountUserId, document, file);
+          setWorkspace((current) => ({
+            ...current,
+            documents: current.documents.map((item) => item.id === document.id
+              ? { ...item, storageKey: `storage:${path}` }
+              : item),
+          }));
+          await deleteLocalDocument(document.storageKey.slice("local:".length));
+        } catch (error) {
+          console.error(`Could not sync local document ${document.fileName}`, error);
+          if (active) {
+            setSyncMessage("Some documents are saved on this device");
+            announce(`Could not sync ${document.fileName}. It is still saved on this device.`);
+          }
+        } finally {
+          documentSyncInFlightRef.current.delete(document.id);
+        }
+      }
+    };
+    void syncLocalDocuments();
+    return () => {
+      active = false;
+    };
+  }, [accountUserId, announce, cloudInitialized, supabase, workspace.documents]);
 
   const deleteCloudRecord = async (table: string, id: string) => {
     if (!supabase || !accountIdentifier) return;
@@ -476,16 +586,22 @@ export default function Home() {
       storageKey: `local:${id}`,
     };
     try {
-      if (supabase && accountIdentifier) {
-        const { data: authData, error: authError } = await supabase.auth.getUser();
-        if (authError || !authData.user) throw authError ?? new Error("Your session has expired. Sign in before uploading.");
-        const path = `${authData.user.id}/${id}-${file.name.replace(/[^a-zA-Z0-9._-]/g, "-")}`;
-        const { error } = await supabase.storage.from("personal-documents").upload(path, file, {
-          contentType: file.type || "application/octet-stream",
-          upsert: false,
-        });
-        if (error) throw error;
-        document.storageKey = `storage:${path}`;
+      if (supabase && accountIdentifier && accountUserId && cloudInitialized) {
+        try {
+          const { data: authData, error: authError } = await supabase.auth.getUser();
+          if (authError || !authData.user) throw authError ?? new Error("Your session has expired. Sign in before uploading.");
+          const path = await uploadDocumentToAccount(supabase, authData.user.id, document, file);
+          document.storageKey = `storage:${path}`;
+        } catch (cloudError) {
+          console.error("Could not upload Northstar document to the account", cloudError);
+          try {
+            await saveLocalDocument(id, file);
+          } catch (localError) {
+            const cloudMessage = cloudError instanceof Error ? cloudError.message : "Account upload failed.";
+            const localMessage = localError instanceof Error ? localError.message : "Local save failed.";
+            throw new Error(`${cloudMessage} The local fallback also failed: ${localMessage}`);
+          }
+        }
       } else {
         await saveLocalDocument(id, file);
       }
@@ -496,7 +612,11 @@ export default function Home() {
       setDocumentNotes("");
       const input = window.document.getElementById("document-file-input");
       if (input instanceof HTMLInputElement) input.value = "";
-      announce(supabase && accountIdentifier ? "Document uploaded and saved to your account." : "Document saved on this device.");
+      announce(document.storageKey.startsWith("storage:")
+        ? "Document uploaded and saved to your account."
+        : supabase && accountIdentifier
+          ? "Cloud upload failed or is still starting. Document saved on this device and will sync when available."
+          : "Document saved on this device.");
     } catch (error) {
       console.error("Could not save Northstar document", error);
       announce(error instanceof Error ? `Upload failed: ${error.message}` : "Could not save this document.");
@@ -1154,7 +1274,7 @@ export default function Home() {
           {section === "Documents" && <section className="page-content">
             <PageIntro eyebrow="KEEP YOUR IMPORTANT FILES CLOSE" title="Documents" subtitle="Save the references, notes, and paperwork you need along the way." />
             <section className="panel document-upload-panel">
-              <div className="panel-heading"><div><p className="eyebrow">YOUR PRIVATE FILE CABINET</p><h3>Add a document</h3></div><div className="document-security"><span className="status-dot" />{accountIdentifier ? "Private cloud storage" : "Saved on this device"}</div></div>
+              <div className="panel-heading"><div><p className="eyebrow">YOUR PRIVATE FILE CABINET</p><h3>Add a document</h3></div><div className="document-security"><span className="status-dot" />{accountIdentifier && cloudInitialized ? "Private cloud storage" : "Saved on this device"}</div></div>
               <form className="document-upload-form" onSubmit={(event) => void uploadDocument(event)}>
                 <label className="document-dropzone" htmlFor="document-file-input">
                   <input id="document-file-input" type="file" accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.md,.rtf,application/pdf,text/plain,text/csv" onChange={(event) => setDocumentFile(event.target.files?.[0] ?? null)} />
@@ -1172,6 +1292,7 @@ export default function Home() {
                 </div>
               </form>
               {!accountIdentifier && dbEnabled && <p className="document-local-note">You’re signed out. This document will be available only on this device until you sign in.</p>}
+              {accountIdentifier && !cloudInitialized && <p className="document-local-note">Account sync is still loading or unavailable. New documents are saved on this device until the account reconnects.</p>}
               {!dbEnabled && <p className="document-local-note">Local-only mode: files stay in this browser’s private storage and are not uploaded to a server.</p>}
             </section>
             <section className="panel document-list-panel">
